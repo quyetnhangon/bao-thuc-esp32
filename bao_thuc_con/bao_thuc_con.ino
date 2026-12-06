@@ -18,6 +18,7 @@
   - Ba mẹ có thể bấm "Tắt" trên trang web
   - Cập nhật code từ GitHub (quyetnhangon/bao-thuc-esp32): bấm
     "Kiểm tra cập nhật ngay" trên web (không tự cập nhật ban đêm). Mỗi lần sửa code: tăng FW_VERSION.
+  - Không báo vào ngày nghỉ lễ, Tết Việt Nam (tự tính lịch âm) + ngày nghỉ thêm nhập trên web
   - Trang web có mật khẩu: tên admin, mật khẩu mặc định 12345678 (đổi được trên web).
     Quên mật khẩu: giữ nút trên hộp lúc khởi động 3 giây -> về 12345678
   - "Nói qua loa": gõ chữ trên điện thoại, loa đọc bằng giọng tiếng Việt
@@ -51,7 +52,7 @@
 #include <WiFiClientSecure.h>
 
 // ====== PHIÊN BẢN & CẬP NHẬT TỰ ĐỘNG TỪ GITHUB ======
-#define FW_VERSION 2                         // tăng số này mỗi lần sửa code
+#define FW_VERSION 3                         // tăng số này mỗi lần sửa code
 const char* GH_OWNER = "quyetnhangon";
 const char* GH_REPO  = "bao-thuc-esp32";
 String otaMsg = "Chưa kiểm tra";
@@ -72,6 +73,10 @@ String wifiSsid, wifiPass;
 const char* WEB_USER = "admin";
 const char* WEB_PASS_MACDINH = "12345678";
 String webPass;
+
+// Ngày nghỉ lễ, Tết: không báo thức
+bool holidayOn = true;          // bật/tắt trên web
+String extraDays = "";          // ngày nghỉ thêm do ba nhập (mỗi dòng 1 ngày hoặc 1 khoảng)
 
 #define I2S_LRC    7
 #define I2S_BCLK  15
@@ -117,6 +122,8 @@ void loadSettings() {
   wifiSsid = prefs.getString("ssid", "");
   wifiPass = prefs.getString("pass", "");
   webPass  = prefs.getString("wpass", WEB_PASS_MACDINH);
+  holidayOn = prefs.getBool("hol", true);
+  extraDays = prefs.getString("extra", "");
   prefs.end();
   if (n != sizeof(alarms)) {
     for (int i = 0; i < 7; i++) alarms[i] = { (uint8_t)(i != 0), 6, 0 };
@@ -127,6 +134,8 @@ void saveSettings() {
   prefs.begin("baothuc", false);
   prefs.putBytes("alarms", alarms, sizeof(alarms));
   prefs.putUChar("vol", maxVol);
+  prefs.putBool("hol", holidayOn);
+  prefs.putString("extra", extraDays);
   prefs.end();
 }
 
@@ -190,6 +199,131 @@ void handleButton() {
   }
 }
 
+// ====== LỊCH ÂM & NGÀY NGHỈ LỄ, TẾT VIỆT NAM ======
+// Thuật toán đổi dương lịch -> âm lịch của Hồ Ngọc Đức, múi giờ +7 (lịch Việt Nam)
+long jdFromDate(int dd, int mm, int yy) {
+  int a = (14 - mm) / 12; int y = yy + 4800 - a; int m = mm + 12 * a - 3;
+  return dd + (153 * m + 2) / 5 + 365L * y + y / 4 - y / 100 + y / 400 - 32045;
+}
+long newMoonDay(int k) {
+  double T = k / 1236.85, T2 = T * T, T3 = T2 * T, dr = PI / 180;
+  double J = 2415020.75933 + 29.53058868 * k + 0.0001178 * T2 - 0.000000155 * T3;
+  J += 0.00033 * sin((166.56 + 132.87 * T - 0.009173 * T2) * dr);
+  double M = 359.2242 + 29.10535608 * k - 0.0000333 * T2 - 0.00000347 * T3;
+  double Mp = 306.0253 + 385.81691806 * k + 0.0107306 * T2 + 0.00001236 * T3;
+  double F = 21.2964 + 390.67050646 * k - 0.0016528 * T2 - 0.00000239 * T3;
+  double C = (0.1734 - 0.000393 * T) * sin(M * dr) + 0.0021 * sin(2 * dr * M);
+  C = C - 0.4068 * sin(Mp * dr) + 0.0161 * sin(dr * 2 * Mp) - 0.0004 * sin(dr * 3 * Mp);
+  C = C + 0.0104 * sin(dr * 2 * F) - 0.0051 * sin(dr * (M + Mp));
+  C = C - 0.0074 * sin(dr * (M - Mp)) + 0.0004 * sin(dr * (2 * F + M));
+  C = C - 0.0004 * sin(dr * (2 * F - M)) - 0.0006 * sin(dr * (2 * F + Mp));
+  C = C + 0.0010 * sin(dr * (2 * F - Mp)) + 0.0005 * sin(dr * (2 * Mp + M));
+  double dt = (T < -11) ? 0.001 + 0.000839 * T + 0.0002261 * T2 - 0.00000845 * T3 - 0.000000081 * T * T3
+                        : -0.000278 + 0.000265 * T + 0.000262 * T2;
+  return (long)floor(J + C - dt + 0.5 + 7.0 / 24);
+}
+int sunLongitude(long jdn) {
+  double T = (jdn - 2451545.5 - 7.0 / 24) / 36525, T2 = T * T, dr = PI / 180;
+  double M = 357.52910 + 35999.05030 * T - 0.0001559 * T2 - 0.00000048 * T * T2;
+  double L0 = 280.46645 + 36000.76983 * T + 0.0003032 * T2;
+  double DL = (1.914600 - 0.004817 * T - 0.000014 * T2) * sin(dr * M)
+            + (0.019993 - 0.000101 * T) * sin(dr * 2 * M) + 0.000290 * sin(dr * 3 * M);
+  double L = (L0 + DL) * dr;
+  L = L - PI * 2 * floor(L / (PI * 2));
+  return (int)(L / PI * 6);
+}
+long lunarMonth11(int yy) {
+  long off = jdFromDate(31, 12, yy) - 2415021;
+  int k = (int)floor(off / 29.530588853);
+  long nm = newMoonDay(k);
+  if (sunLongitude(nm) >= 9) nm = newMoonDay(k - 1);
+  return nm;
+}
+int leapMonthOffset(long a11) {
+  int k = (int)floor((a11 - 2415021.076998695) / 29.530588853 + 0.5);
+  int last, i = 1, arc = sunLongitude(newMoonDay(k + i));
+  do { last = arc; i++; arc = sunLongitude(newMoonDay(k + i)); } while (arc != last && i < 14);
+  return i - 1;
+}
+// Trả về ngày, tháng âm lịch và cờ tháng nhuận
+void solarToLunar(int dd, int mm, int yy, int &ld, int &lm, bool &leap) {
+  long day = jdFromDate(dd, mm, yy);
+  int k = (int)floor((day - 2415021.076998695) / 29.530588853);
+  long ms = newMoonDay(k + 1);
+  if (ms > day) ms = newMoonDay(k);
+  long a11 = lunarMonth11(yy), b11 = a11;
+  if (a11 >= ms) a11 = lunarMonth11(yy - 1); else b11 = lunarMonth11(yy + 1);
+  ld = day - ms + 1;
+  int diff = (int)((ms - a11) / 29);
+  leap = false; lm = diff + 11;
+  if (b11 - a11 > 365) {
+    int lo = leapMonthOffset(a11);
+    if (diff >= lo) { lm = diff + 10; if (diff == lo) leap = true; }
+  }
+  if (lm > 12) lm -= 12;
+}
+
+// Ngày nghỉ do ba nhập trên web: mỗi dòng "dd/mm/yyyy" hoặc "dd/mm/yyyy-dd/mm/yyyy"
+long parseDMY(const String &s) {
+  int d, m, y;
+  if (sscanf(s.c_str(), "%d/%d/%d", &d, &m, &y) == 3 && y > 2000 && m >= 1 && m <= 12 && d >= 1 && d <= 31)
+    return jdFromDate(d, m, y);
+  return -1;
+}
+bool inExtraDays(long jdn) {
+  int start = 0;
+  while (start < (int)extraDays.length()) {
+    int nl = extraDays.indexOf('\n', start);
+    if (nl < 0) nl = extraDays.length();
+    String line = extraDays.substring(start, nl); line.trim();
+    start = nl + 1;
+    if (!line.length()) continue;
+    int dash = line.indexOf('-');
+    long a = parseDMY(dash < 0 ? line : line.substring(0, dash));
+    long b = dash < 0 ? a : parseDMY(line.substring(dash + 1));
+    if (a > 0 && b > 0 && jdn >= a && jdn <= b) return true;
+  }
+  return false;
+}
+
+// Trả về tên ngày nghỉ, hoặc "" nếu là ngày thường
+String holidayName(int d, int m, int y) {
+  if (d == 1 && m == 1) return "Tết Dương lịch";
+  if (d == 30 && m == 4) return "Giải phóng miền Nam";
+  if (d == 1 && m == 5) return "Quốc tế Lao động";
+  if (d == 2 && m == 9) return "Quốc khánh";
+  if (d == 27 && m == 7 && y >= 2027) return "Ngày Thương binh, liệt sĩ";
+  if (d == 24 && m == 11 && y >= 2026) return "Ngày Văn hóa Việt Nam";
+  // Lịch nghỉ chính thức từng năm (nghỉ bù, ngày liền kề Quốc khánh)
+  if (y == 2027 && ((d == 3 && m == 5) || (d == 3 && m == 9))) return "Nghỉ bù / liền kề";
+  int ld, lm; bool leap;
+  solarToLunar(d, m, y, ld, lm, leap);
+  if (!leap && ((lm == 12 && ld >= 28) || (lm == 1 && ld <= 5))) return "Tết Nguyên đán";
+  if (!leap && lm == 3 && ld == 10) return "Giỗ Tổ Hùng Vương";
+  if (inExtraDays(jdFromDate(d, m, y))) return "Ngày nghỉ thêm";
+  return "";
+}
+
+// Danh sách vài ngày nghỉ sắp tới để hiện trên web
+String upcomingHolidays(int count) {
+  struct tm t;
+  if (!getLocalTime(&t, 0)) return "Chưa có giờ";
+  time_t now = mktime(&t);
+  String out;
+  int found = 0;
+  for (int i = 0; i < 400 && found < count; i++) {
+    time_t x = now + (time_t)i * 86400;
+    struct tm dt; localtime_r(&x, &dt);
+    String n = holidayName(dt.tm_mday, dt.tm_mon + 1, dt.tm_year + 1900);
+    if (n.length()) {
+      char buf[16]; snprintf(buf, sizeof(buf), "%02d/%02d/%04d", dt.tm_mday, dt.tm_mon + 1, dt.tm_year + 1900);
+      out += String(buf) + ": " + n + "<br>";
+      found++;
+    }
+  }
+  return out.length() ? out : "Không có";
+}
+
 // ====== KIỂM TRA GIỜ ======
 void checkAlarm() {
   struct tm t;
@@ -198,6 +332,10 @@ void checkAlarm() {
   Alarm& a = alarms[t.tm_wday];
   if (a.on && t.tm_hour == a.h && t.tm_min == a.m && key != lastFiredKey && !ringing) {
     lastFiredKey = key;
+    if (holidayOn) {
+      String n = holidayName(t.tm_mday, t.tm_mon + 1, t.tm_year + 1900);
+      if (n.length()) { Serial.println("Hom nay nghi (" + n + "), khong bao thuc"); return; }
+    }
     startRing();
   }
 }
@@ -247,7 +385,17 @@ void handleRoot() {
          "<td><input type='time' name='t" + String(d) + "' value='" +
          two(alarms[d].h) + ":" + two(alarms[d].m) + "'></td></tr>";
   }
-  h += "</table><p>Âm lượng: <b>to hết cỡ</b></p><button type='submit'>Lưu</button></form>"
+  h += "</table><p>Âm lượng: <b>to hết cỡ</b></p>"
+       "<p><label><input type='checkbox' name='hol'" + String(holidayOn ? " checked" : "") +
+       "> <b>Không báo vào ngày nghỉ lễ, Tết</b></label><br>"
+       "<span style='font-size:13px'>Tự tính theo lịch Việt Nam: Tết Dương lịch, Tết Nguyên đán "
+       "(28 tháng Chạp đến mùng 5), Giỗ Tổ, 30/4, 1/5, 27/7, 2/9, 24/11.</span></p>"
+       "<p>Ngày nghỉ thêm (nghỉ bù, nghỉ hè, trường cho nghỉ...):<br>"
+       "<textarea name='extra' rows='3' style='width:95%;font-size:16px' "
+       "placeholder='Mỗi dòng 1 ngày hoặc 1 khoảng, ví dụ:&#10;03/05/2027&#10;01/06/2027-15/08/2027'>" +
+       htmlEsc(extraDays) + "</textarea></p>"
+       "<p style='font-size:13px'><b>Ngày nghỉ sắp tới:</b><br>" + upcomingHolidays(5) + "</p>"
+       "<button type='submit'>Lưu</button></form>"
        "<form method='POST' action='/test' style='display:inline'><button>Thử chuông</button></form>"
        "<form method='POST' action='/off' style='display:inline'><button>Tắt</button></form>";
 
@@ -467,6 +615,10 @@ void handleSave() {
     if (v.length() >= 5) { alarms[d].h = v.substring(0, 2).toInt(); alarms[d].m = v.substring(3, 5).toInt(); }
   }
   if (server.hasArg("vol")) maxVol = constrain(server.arg("vol").toInt(), 5, 21);
+  holidayOn = server.hasArg("hol");
+  extraDays = server.arg("extra");
+  extraDays.replace("\r", "");
+  if (extraDays.length() > 600) extraDays = extraDays.substring(0, 600);
   saveSettings();
   redirectHome();
 }
