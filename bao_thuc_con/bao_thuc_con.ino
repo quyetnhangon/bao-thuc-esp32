@@ -16,8 +16,8 @@
     sau 3 phút chưa bấm -> chuyển sang giọng nhắc (cũng to hết cỡ)
   - An toàn: kêu tối đa 15 phút rồi tự tắt
   - Ba mẹ có thể bấm "Tắt" trên trang web
-  - Tự cập nhật code từ GitHub (quyetnhangon/bao-thuc-esp32) lúc 2:30 sáng,
-    hoặc bấm "Kiểm tra cập nhật ngay" trên web. Mỗi lần sửa code: tăng FW_VERSION.
+  - Cập nhật code từ GitHub (quyetnhangon/bao-thuc-esp32): bấm
+    "Kiểm tra cập nhật ngay" trên web (không tự cập nhật ban đêm). Mỗi lần sửa code: tăng FW_VERSION.
   - Trang web có mật khẩu: tên admin, mật khẩu mặc định 12345678 (đổi được trên web).
     Quên mật khẩu: giữ nút trên hộp lúc khởi động 3 giây -> về 12345678
   - "Nói qua loa": gõ chữ trên điện thoại, loa đọc bằng giọng tiếng Việt
@@ -51,7 +51,7 @@
 #include <WiFiClientSecure.h>
 
 // ====== PHIÊN BẢN & CẬP NHẬT TỰ ĐỘNG TỪ GITHUB ======
-#define FW_VERSION 1                         // tăng số này mỗi lần sửa code
+#define FW_VERSION 2                         // tăng số này mỗi lần sửa code
 const char* GH_OWNER = "quyetnhangon";
 const char* GH_REPO  = "bao-thuc-esp32";
 String otaMsg = "Chưa kiểm tra";
@@ -288,8 +288,7 @@ void handleRoot() {
        "</fieldset>"
        "<fieldset><legend>Cập nhật code</legend>"
        "<p>Phiên bản đang chạy: <b>v" + String(FW_VERSION) + "</b><br>"
-       "<span style='font-size:13px'>Tự kiểm tra bản mới trên GitHub lúc 2:30 sáng mỗi ngày. "
-       "Lần gần nhất: " + otaMsg + "</span></p>"
+       "<span style='font-size:13px'>Lần kiểm tra gần nhất: " + otaMsg + "</span></p>"
        "<form method='POST' action='/checkupdate'><button>Kiểm tra cập nhật ngay</button></form>"
        "<p style='font-size:13px'>Hoặc tải file .bin lên bằng tay:</p>"
        "<form method='POST' action='/update' enctype='multipart/form-data'>"
@@ -570,17 +569,8 @@ void loop() {
 
   if (apMode) dns.processNextRequest();
 
-  // Cập nhật từ GitHub: khi bấm nút trên web, hoặc tự động lúc 2:30 sáng mỗi ngày
+  // Cập nhật từ GitHub: chỉ khi bấm nút "Kiểm tra cập nhật ngay" trên web
   if (otaCheckPending) { otaCheckPending = false; checkOnlineUpdate(); }
-  {
-    static int lastCheckDay = -1;
-    struct tm tn;
-    if (getLocalTime(&tn, 0) && tn.tm_hour == 2 && tn.tm_min == 30 &&
-        tn.tm_yday != lastCheckDay && !ringing) {
-      lastCheckDay = tn.tm_yday;
-      checkOnlineUpdate();
-    }
-  }
 
   // đã cài WiFi nhà nhưng đang mất kết nối: thử lại mỗi 60s
   static uint32_t lastTry = 0;

@@ -6,7 +6,7 @@ Mạch báo thức độc lập (không liên quan robot Baby): ESP32-S3 + MAX98
 1. Sửa code trong `bao_thuc_con/bao_thuc_con.ino` và **tăng `FW_VERSION`**.
 2. Đẩy lên nhánh `main` → GitHub Actions tự biên dịch và đăng bản mới lên **Releases**
    (file `bao_thuc_con.ino.bin` + `version.txt`).
-3. Mạch tự kiểm tra lúc 2:30 sáng mỗi ngày, hoặc bấm **Kiểm tra cập nhật ngay** trên trang web.
+3. Bấm **Kiểm tra cập nhật ngay** trên trang web để mạch tải bản mới.
 
 ## Đấu dây
 | MAX98357A | ESP32-S3 |
