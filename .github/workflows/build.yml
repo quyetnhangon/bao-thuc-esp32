@@ -1,0 +1,49 @@
+name: Bien dich firmware bao thuc
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: arduino/setup-arduino-cli@v2
+
+      - name: Cai goi ESP32 va thu vien am thanh
+        env:
+          ESP32_URL: https://espressif.github.io/arduino-esp32/package_esp32_index.json
+        run: |
+          arduino-cli core update-index --additional-urls "$ESP32_URL"
+          arduino-cli core install esp32:esp32@3.3.12 --additional-urls "$ESP32_URL"
+          arduino-cli lib install "ESP32-audioI2S-master@3.4.7"
+
+      - name: Bien dich
+        run: |
+          arduino-cli compile \
+            --fqbn "esp32:esp32:esp32s3:CDCOnBoot=cdc,FlashSize=16M,PartitionScheme=app3M_fat9M_16MB,PSRAM=opi" \
+            --output-dir build \
+            bao_thuc_con
+
+      - name: Doc so phien ban
+        id: ver
+        run: |
+          V=$(grep -oP '#define FW_VERSION\s+\K[0-9]+' bao_thuc_con/bao_thuc_con.ino)
+          echo "v=$V" >> "$GITHUB_OUTPUT"
+          echo "$V" > build/version.txt
+
+      - name: Dang ban moi len Releases
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v${{ steps.ver.outputs.v }}
+          name: Ban v${{ steps.ver.outputs.v }}
+          make_latest: true
+          files: |
+            build/bao_thuc_con.ino.bin
+            build/version.txt
