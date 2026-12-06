@@ -54,6 +54,8 @@
 #define FW_VERSION 1                         // tăng số này mỗi lần sửa code
 const char* GH_OWNER = "quyetnhangon";
 const char* GH_REPO  = "bao-thuc-esp32";
+String otaMsg = "Chưa kiểm tra";
+bool otaCheckPending = false;
 #include <sys/time.h>
 #include <time.h>
 #include "Audio.h"
@@ -320,8 +322,6 @@ bool needAuth() {
 // ====== CẬP NHẬT TỰ ĐỘNG TỪ GITHUB ======
 // GitHub tự biên dịch code thành file .bin và đăng lên mục Releases.
 // Mạch đọc version.txt; nếu số lớn hơn FW_VERSION thì tải .bin về và tự cập nhật.
-String otaMsg = "Chưa kiểm tra";
-bool otaCheckPending = false;
 
 String ghUrl(const char* file) {
   return String("https://github.com/") + GH_OWNER + "/" + GH_REPO +
