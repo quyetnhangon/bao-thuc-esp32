@@ -1,43 +1,34 @@
 /*
-  BÁO THỨC CHO CON - ESP32-S3 + MAX98357A (I2S) + loa
-  ---------------------------------------------------
-  - Chỉ 1 nút: con phải ngồi dậy đi tới bấm mới tắt chuông
-  - Nhạc MP3 lưu ngay trong bộ nhớ ESP32-S3, tải lên bằng điện thoại
-    qua trang web, không cần thẻ nhớ
-      nhac.mp3  -> nhạc báo thức
-      giong.mp3 -> giọng ba/mẹ nhắc "Dậy đi con..."
-  - Mọi cài đặt làm trên trang web của chính mạch, không sửa code:
-      * Lần đầu: điện thoại nối WiFi "BaoThuc" (mật khẩu 12345678),
-        trang cài đặt tự mở (hoặc vào http://192.168.4.1)
-      * Nhập WiFi nhà -> sau đó vào http://baothuc.local
-      * Không có mạng: bấm "Lấy giờ từ điện thoại"
-  - Có WiFi nhà thì tự lấy giờ chuẩn qua Internet (múi giờ VN)
-  - Chuông luôn kêu TO HẾT CỠ ngay từ giây đầu;
-    sau 3 phút chưa bấm -> chuyển sang giọng nhắc (cũng to hết cỡ)
-  - An toàn: kêu tối đa 15 phút rồi tự tắt
-  - Ba mẹ có thể bấm "Tắt" trên trang web
-  - Cập nhật code từ GitHub (quyetnhangon/bao-thuc-esp32): bấm
-    "Kiểm tra cập nhật ngay" trên web (không tự cập nhật ban đêm). Mỗi lần sửa code: tăng FW_VERSION.
-  - Không báo vào ngày nghỉ lễ, Tết Việt Nam (tự tính lịch âm) + ngày nghỉ thêm nhập trên web
-  - Trang web có mật khẩu: tên admin, mật khẩu mặc định 12345678 (đổi được trên web).
-    Quên mật khẩu: giữ nút trên hộp lúc khởi động 3 giây -> về 12345678
-  - "Nói qua loa": gõ chữ trên điện thoại, loa đọc bằng giọng tiếng Việt
-    (tối đa 200 ký tự, cần WiFi nhà có Internet)
+  BÁO THỨC CHO CON - ESP32-S3 + MAX98357A (I2S) + loa      (bản v4)
+  ------------------------------------------------------------------
+  - Chỉ 1 nút trên mặt hộp: con phải ngồi dậy đi tới bấm mới tắt chuông
+  - Nhạc MP3 lưu trong bộ nhớ mạch, tải lên qua trang web
+      nhac.mp3  -> nhạc báo thức        giong.mp3 -> giọng nhắc (sau 3 phút)
+  - Chuông kêu TO HẾT CỠ; sau 3 phút chưa bấm -> giọng nhắc; tự tắt sau 15 phút
+  - Lấy giờ qua Internet (múi giờ VN)
 
-  ĐẤU DÂY MAX98357A:
-      Vin  -> 5V        GND -> GND      (tụ 470uF sát Vin-GND)
-      LRC  -> GPIO7     BCLK -> GPIO15  DIN -> GPIO6
-      SD, GAIN: để trống
-      + / - : 2 dây loa
+  ĐĂNG NHẬP (một trang chung, tài khoản quyết định trang nào hiện ra):
+    - Ba:  admin  / mật khẩu tạm 12345678 -> BẮT BUỘC đổi ở lần đăng nhập đầu
+    - Con: kienky / 12345678 (ba đổi được trên trang ba)
+    - Gõ sai 5 lần -> khóa tài khoản đó 5 phút + báo ba qua ntfy
+    - Quên mật khẩu admin: mở hộp, giữ nút BOOT trên bo 5 giây
+      -> admin về 12345678 (bắt đổi lại), WiFi BaoThuc về 12345678
+
+  TRANG CON: giờ báo, thử/tắt chuông, lấy giờ từ điện thoại, tải nhạc & giọng nhắc
+  TRANG BA : tất cả + nói qua loa, nhật ký giờ dậy, ntfy, healthchecks,
+             tài khoản, WiFi, cập nhật code
+
+  THÔNG BÁO VỀ ĐIỆN THOẠI BA (app ntfy): con tắt chuông, con đổi giờ/nhạc,
+    khởi động lại, không lấy được giờ, có WiFi lại, không phát được nhạc,
+    đăng nhập sai nhiều lần, đã cập nhật bản mới.
+  CANH CHỪNG: gửi tín hiệu lên healthchecks.io mỗi 5 phút.
+  TỰ CẬP NHẬT: 9:00 sáng mỗi ngày (tránh giờ báo -> dời 9:30), hoặc bấm nút.
+
+  ĐẤU DÂY MAX98357A: Vin->5V  GND->GND  LRC->GPIO7  BCLK->GPIO15  DIN->GPIO6
   NÚT: GPIO5 và GND
-
-  ARDUINO IDE:
-    Thư viện: ESP32-audioI2S (tác giả schreibfaul1)
-    Board: ESP32S3 Dev Module
-      Flash Size: 16MB
-      Partition Scheme: 16M Flash (3MB APP/9.9MB FATFS)
-      PSRAM: OPI PSRAM
-      USB CDC On Boot: Enabled
+  ARDUINO: gói esp32 3.3.12, thư viện ESP32-audioI2S 3.4.7, ESP32S3 Dev Module,
+           Flash 16MB, Partition 16M Flash (3MB APP/9.9MB FATFS), PSRAM OPI,
+           USB CDC On Boot: Enabled
 */
 
 #include <WiFi.h>
@@ -50,38 +41,37 @@
 #include <HTTPClient.h>
 #include <HTTPUpdate.h>
 #include <WiFiClientSecure.h>
+#include <sys/time.h>
+#include <time.h>
+#include "mbedtls/md.h"
+#include "esp_system.h"
+#include "Audio.h"
 
-// ====== PHIÊN BẢN & CẬP NHẬT TỰ ĐỘNG TỪ GITHUB ======
-#define FW_VERSION 3                         // tăng số này mỗi lần sửa code
+// ====== PHIÊN BẢN & GITHUB ======
+#define FW_VERSION 4                         // tăng số này mỗi lần sửa code
 const char* GH_OWNER = "quyetnhangon";
 const char* GH_REPO  = "bao-thuc-esp32";
 String otaMsg = "Chưa kiểm tra";
 bool otaCheckPending = false;
-#include <sys/time.h>
-#include <time.h>
-#include "Audio.h"
+volatile bool otaBusy = false;
 
-// WiFi nhà KHÔNG cần sửa trong code: cài trên trang web.
-// Chưa cài hoặc không vào được WiFi nhà -> mạch tự phát WiFi riêng:
+// ====== TÀI KHOẢN ======
+const char* USER_ADMIN = "admin";
+const char* USER_CON   = "kienky";
+const char* PASS_MACDINH = "12345678";      // mật khẩu tạm (admin bắt buộc đổi)
+
+// ====== WIFI RIÊNG CỦA MẠCH ======
 const char* AP_NAME = "BaoThuc";
-const char* AP_PASS = "12345678";   // mật khẩu WiFi riêng của mạch (ít nhất 8 ký tự)
 DNSServer dns;
 bool apMode = false;
-String wifiSsid, wifiPass;
+String wifiSsid, wifiPass, apPass;
 
-// Mật khẩu vào trang web (đổi được ngay trên trang web)
-const char* WEB_USER = "admin";
-const char* WEB_PASS_MACDINH = "12345678";
-String webPass;
-
-// Ngày nghỉ lễ, Tết: không báo thức
-bool holidayOn = true;          // bật/tắt trên web
-String extraDays = "";          // ngày nghỉ thêm do ba nhập (mỗi dòng 1 ngày hoặc 1 khoảng)
-
+// ====== CHÂN ======
 #define I2S_LRC    7
 #define I2S_BCLK  15
 #define I2S_DOUT   6
-#define PIN_WALL   5   // nút: GPIO5 và GND
+#define PIN_WALL   5   // nút trên mặt hộp: GPIO5 và GND
+#define PIN_BOOT   0   // nút BOOT trên bo (bên trong hộp)
 #ifdef RGB_BUILTIN
   #define PIN_LED RGB_BUILTIN
 #else
@@ -93,8 +83,6 @@ const char* FILE_GIONG = "/giong.mp3";
 
 const uint32_t VOICE_AFTER_MS = 180000;  // sau 3 phút chưa bấm -> giọng nhắc
 const uint32_t AUTO_OFF_MS    = 900000;  // kêu tối đa 15 phút
-const uint8_t  VOL_START      = 12;      // âm lượng bắt đầu (0-21)
-const uint32_t VOL_STEP_MS    = 10000;   // tăng 1 nấc mỗi 10 giây
 
 // ====== BIẾN ======
 Audio audio;
@@ -104,227 +92,287 @@ File upFile;
 
 struct Alarm { uint8_t on, h, m; };
 Alarm alarms[7];          // 0=CN, 1=T2 ... 6=T7
-uint8_t maxVol = 18;      // âm lượng tối đa (0-21)
 
 bool ringing = false;
+bool ringIsTest = false;
+uint16_t ringAlarmHM = 0;                  // giờ báo của lần đang kêu (phút trong ngày)
+time_t ringStartEpoch = 0;
 const char* curFile = nullptr;
-uint8_t curVol = 0;
-uint32_t ringStartMs = 0, lastVolStepMs = 0;
+uint32_t ringStartMs = 0;
 long lastFiredKey = -1;
 
-const char* TEN_THU[7] = {"Chủ nhật","Thứ 2","Thứ 3","Thứ 4","Thứ 5","Thứ 6","Thứ 7"};
+const char* TEN_THU[7]  = {"Chủ nhật","Thứ 2","Thứ 3","Thứ 4","Thứ 5","Thứ 6","Thứ 7"};
+const char* THU_NGAN[7] = {"CN","T2","T3","T4","T5","T6","T7"};
 
-// ====== LƯU / ĐỌC CÀI ĐẶT ======
-void loadSettings() {
-  prefs.begin("baothuc", true);
-  size_t n = prefs.getBytes("alarms", alarms, sizeof(alarms));
-  maxVol = prefs.getUChar("vol", 18);
-  wifiSsid = prefs.getString("ssid", "");
-  wifiPass = prefs.getString("pass", "");
-  webPass  = prefs.getString("wpass", WEB_PASS_MACDINH);
-  holidayOn = prefs.getBool("hol", true);
-  extraDays = prefs.getString("extra", "");
-  prefs.end();
-  if (n != sizeof(alarms)) {
-    for (int i = 0; i < 7; i++) alarms[i] = { (uint8_t)(i != 0), 6, 0 };
+// Bảo mật
+uint8_t secretKey[16];
+String hashAdmin, hashCon;                 // mật khẩu đã băm
+bool adminMustChange = true;
+bool conLocked = false;
+uint32_t genAdmin = 1, genCon = 1;         // tăng lên -> mọi phiên đăng nhập cũ hết hạn
+uint8_t failCount[3] = {0, 0, 0};          // 0 admin, 1 con, 2 tên khác
+uint32_t lockUntilMs[3] = {0, 0, 0};
+
+// Thông báo
+String ntfyTopic, pingUrl;
+SemaphoreHandle_t cfgMutex;
+QueueHandle_t noteQueue;
+struct NoteMsg { char text[320]; };
+
+// Nhật ký giờ dậy
+struct LogE { uint32_t start; uint16_t alarmHM; uint16_t secs; uint8_t how; uint8_t pad[3]; };
+// how: 0 = con bấm nút, 1 = không bấm (tự tắt), 2 = con tắt trên điện thoại, 3 = ba tắt trên web
+const int LOG_MAX = 30;
+LogE logs[LOG_MAX];
+int logCount = 0;
+
+// ====== TIỆN ÍCH ======
+String two(int v) { return v < 10 ? "0" + String(v) : String(v); }
+
+String htmlEsc(String s) {
+  s.replace("&", "&amp;"); s.replace("<", "&lt;"); s.replace(">", "&gt;");
+  s.replace("'", "&#39;"); s.replace("\"", "&quot;");
+  return s;
+}
+
+bool timeOK() { return time(nullptr) > 1700000000; }
+
+String nowHM() {
+  struct tm t;
+  if (!getLocalTime(&t, 0)) return "--:--";
+  return two(t.tm_hour) + ":" + two(t.tm_min);
+}
+
+String epochHM(time_t e) {
+  struct tm t; localtime_r(&e, &t);
+  return two(t.tm_hour) + ":" + two(t.tm_min);
+}
+
+String hexOf(const uint8_t* b, int n) {
+  String s; char x[3];
+  for (int i = 0; i < n; i++) { snprintf(x, 3, "%02x", b[i]); s += x; }
+  return s;
+}
+
+String hmacHex(const String& msg) {
+  uint8_t out[32];
+  mbedtls_md_hmac(mbedtls_md_info_from_type(MBEDTLS_MD_SHA256), secretKey, sizeof(secretKey),
+                  (const uint8_t*)msg.c_str(), msg.length(), out);
+  return hexOf(out, 32);
+}
+
+String hashPass(const char* user, const String& pass) {
+  return hmacHex(String("pw|") + user + "|" + pass);
+}
+
+// ====== THÔNG BÁO (gửi trong tác vụ riêng, không làm gián đoạn chuông) ======
+void notify(const String& msg) {
+  NoteMsg n;
+  strncpy(n.text, msg.c_str(), sizeof(n.text) - 1);
+  n.text[sizeof(n.text) - 1] = 0;
+  if (noteQueue) xQueueSend(noteQueue, &n, 0);
+  Serial.println("[ntfy] " + msg);
+}
+
+String getCfg(const String& v) {
+  xSemaphoreTake(cfgMutex, portMAX_DELAY);
+  String c = v;
+  xSemaphoreGive(cfgMutex);
+  return c;
+}
+
+bool ntfySend(const String& topic, const char* text) {
+  WiFiClientSecure c; c.setInsecure();
+  HTTPClient h; h.setTimeout(10000);
+  if (!h.begin(c, "https://ntfy.sh/" + topic)) return false;
+  h.addHeader("Title", "Bao thuc");
+  h.addHeader("Tags", "alarm_clock");
+  int code = h.POST((uint8_t*)text, strlen(text));
+  h.end();
+  return code == 200;
+}
+
+bool sendPing(const String& url) {
+  HTTPClient h; h.setTimeout(10000);
+  int code = -1;
+  if (url.startsWith("https://")) {
+    WiFiClientSecure c; c.setInsecure();
+    if (h.begin(c, url)) { code = h.GET(); h.end(); }
+  } else {
+    WiFiClient c;
+    if (h.begin(c, url)) { code = h.GET(); h.end(); }
+  }
+  return code == 200;
+}
+
+void netTask(void*) {
+  uint32_t lastPing = 0;
+  bool firstPing = true;
+  NoteMsg n;
+  bool havePending = false;
+  int tries = 0;
+  for (;;) {
+    if (WiFi.status() != WL_CONNECTED || otaBusy) { vTaskDelay(pdMS_TO_TICKS(1000)); continue; }
+    if (!havePending && xQueueReceive(noteQueue, &n, pdMS_TO_TICKS(1000)) == pdTRUE) { havePending = true; tries = 0; }
+    if (havePending) {
+      String topic = getCfg(ntfyTopic);
+      if (!topic.length()) havePending = false;             // chưa cài mã ntfy -> bỏ qua
+      else if (ntfySend(topic, n.text) || ++tries >= 3) havePending = false;
+      else vTaskDelay(pdMS_TO_TICKS(5000));
+    }
+    String url = getCfg(pingUrl);
+    if (url.length() && (firstPing || millis() - lastPing >= 300000UL)) {
+      if (sendPing(url)) { firstPing = false; lastPing = millis(); }
+      else lastPing = millis() - 240000UL;                  // lỗi -> thử lại sau 1 phút
+    }
   }
 }
 
-void saveSettings() {
+// ====== LƯU / ĐỌC CÀI ĐẶT ======
+void loadSettings() {
+  prefs.begin("baothuc", false);
+  size_t n = prefs.getBytes("alarms", alarms, sizeof(alarms));
+  if (n != sizeof(alarms)) for (int i = 0; i < 7; i++) alarms[i] = { (uint8_t)(i != 0), 6, 0 };
+  wifiSsid = prefs.getString("ssid", "");
+  wifiPass = prefs.getString("pass", "");
+  apPass   = prefs.getString("appass", PASS_MACDINH);
+  if (prefs.getBytes("sec", secretKey, sizeof(secretKey)) != sizeof(secretKey)) {
+    for (int i = 0; i < 16; i += 4) { uint32_t r = esp_random(); memcpy(secretKey + i, &r, 4); }
+    prefs.putBytes("sec", secretKey, sizeof(secretKey));
+  }
+  hashAdmin = prefs.getString("hA", "");
+  hashCon   = prefs.getString("hC", "");
+  adminMustChange = prefs.getBool("aMust", true);
+  conLocked = prefs.getBool("cLock", false);
+  genAdmin  = prefs.getUInt("gA", 1);
+  genCon    = prefs.getUInt("gC", 1);
+  ntfyTopic = prefs.getString("ntfy", "");
+  pingUrl   = prefs.getString("ping", "");
+  logCount  = prefs.getBytes("log", logs, sizeof(logs)) / sizeof(LogE);
+  prefs.end();
+  if (!hashAdmin.length()) hashAdmin = hashPass(USER_ADMIN, PASS_MACDINH);
+  if (!hashCon.length())   hashCon   = hashPass(USER_CON, PASS_MACDINH);
+}
+
+void saveAlarms() {
   prefs.begin("baothuc", false);
   prefs.putBytes("alarms", alarms, sizeof(alarms));
-  prefs.putUChar("vol", maxVol);
-  prefs.putBool("hol", holidayOn);
-  prefs.putString("extra", extraDays);
   prefs.end();
 }
 
+void saveSecurity() {
+  prefs.begin("baothuc", false);
+  prefs.putString("hA", hashAdmin);
+  prefs.putString("hC", hashCon);
+  prefs.putBool("aMust", adminMustChange);
+  prefs.putBool("cLock", conLocked);
+  prefs.putUInt("gA", genAdmin);
+  prefs.putUInt("gC", genCon);
+  prefs.putString("appass", apPass);
+  prefs.end();
+}
+
+void saveLogs() {
+  prefs.begin("baothuc", false);
+  prefs.putBytes("log", logs, sizeof(LogE) * logCount);
+  prefs.end();
+}
+
+void addLog(const LogE& e) {
+  int n = min(logCount, LOG_MAX - 1);
+  for (int i = n; i > 0; i--) logs[i] = logs[i - 1];
+  logs[0] = e;
+  if (logCount < LOG_MAX) logCount++;
+  saveLogs();
+}
+
 // ====== PHÁT NHẠC ======
-void playFile(const char* path) {
+bool playFile(const char* path) {
   if (!FFat.exists(path)) path = FFat.exists(FILE_NHAC) ? FILE_NHAC : FILE_GIONG;
-  if (!FFat.exists(path)) { Serial.println("Chua co file MP3!"); curFile = nullptr; return; }
+  if (!FFat.exists(path)) { curFile = nullptr; return false; }
   curFile = path;
-  audio.connecttoFS(FFat, path);
+  return audio.connecttoFS(FFat, path);
 }
 
-void startRing() {
+void startRing(bool test) {
   ringing = true;
-  ringStartMs = lastVolStepMs = millis();
-  curVol = 21;                        // luôn kêu to hết cỡ (21 = mức cao nhất)
-  audio.setVolume(curVol);
-  playFile(FILE_NHAC);
-  Serial.println("Bat dau keu");
+  ringIsTest = test;
+  ringStartMs = millis();
+  ringStartEpoch = time(nullptr);
+  audio.setVolume(21);                       // luôn kêu to hết cỡ
+  if (!playFile(FILE_NHAC) && !test)
+    notify("Báo thức " + nowHM() + " không phát được nhạc (chưa có file MP3 hoặc file lỗi).");
+  Serial.println(test ? "Thu chuong" : "Bat dau keu");
 }
 
-void turnOff() {
+// how: 0 nút, 1 tự tắt, 2 con tắt trên web, 3 ba tắt trên web
+void turnOff(uint8_t how) {
+  if (!ringing) return;
   ringing = false;
   audio.stopSong();
   digitalWrite(PIN_LED, LOW);
+  uint32_t secs = (millis() - ringStartMs) / 1000;
   Serial.println("Tat chuong");
+  if (ringIsTest) return;                    // thử chuông: không ghi nhật ký
+
+  LogE e = {};
+  e.start = (uint32_t)ringStartEpoch;
+  e.alarmHM = ringAlarmHM;
+  e.secs = (uint16_t)min<uint32_t>(secs, 65535);
+  e.how = how;
+  addLog(e);
+
+  String sau = secs < 60 ? String("dưới 1 phút") : String(secs / 60) + " phút";
+  String bao = two(ringAlarmHM / 60) + ":" + two(ringAlarmHM % 60);
+  if (how == 0)      notify("Con đã dậy lúc " + nowHM() + " (sau " + sau + ").");
+  else if (how == 1) notify("Báo thức " + bao + ": con không bấm, chuông đã tự tắt sau 15 phút.");
+  else if (how == 2) notify("Con tắt chuông bằng điện thoại lúc " + nowHM() + " (sau " + sau + ").");
 }
 
 void updateRinging() {
   if (!ringing) return;
   uint32_t elapsed = millis() - ringStartMs;
   digitalWrite(PIN_LED, (millis() / 300) % 2);
-
   if (curFile == FILE_NHAC && elapsed > VOICE_AFTER_MS && FFat.exists(FILE_GIONG)) {
     audio.stopSong();
-    curVol = 21;
-    audio.setVolume(curVol);
+    audio.setVolume(21);
     playFile(FILE_GIONG);
     Serial.println("Chuyen sang giong nhac");
   }
-  if (elapsed < VOICE_AFTER_MS && millis() - lastVolStepMs > VOL_STEP_MS && curVol < maxVol) {
-    lastVolStepMs = millis();                 // to dần
-    audio.setVolume(++curVol);
-  }
   if (curFile && !audio.isRunning()) playFile(curFile);   // hết bài -> phát lại
-  if (elapsed > AUTO_OFF_MS) turnOff();
+  if (elapsed > AUTO_OFF_MS) turnOff(1);
 }
 
-// ====== NÚT ======
+// ====== NÚT TRÊN MẶT HỘP ======
 void handleButton() {
   static uint32_t since = 0;
   static bool fired = false;
   if (digitalRead(PIN_WALL) == LOW) {
     if (since == 0) since = millis();
-    if (!fired && millis() - since > 80) {
-      fired = true;
-      if (ringing) turnOff();
+    if (!fired && millis() - since > 80) { fired = true; if (ringing) turnOff(0); }
+  } else { since = 0; fired = false; }
+}
+
+// ====== NÚT BOOT TRÊN BO: giữ 5 giây -> đặt lại mật khẩu admin ======
+void handleBootButton() {
+  static uint32_t since = 0;
+  static bool done = false;
+  if (digitalRead(PIN_BOOT) == LOW) {
+    if (since == 0) since = millis();
+    if (!done && millis() - since > 5000) {
+      done = true;
+      hashAdmin = hashPass(USER_ADMIN, PASS_MACDINH);
+      adminMustChange = true;
+      apPass = PASS_MACDINH;
+      genAdmin++;
+      saveSecurity();
+      for (int i = 0; i < 6; i++) { digitalWrite(PIN_LED, i % 2); delay(150); }
+      notify("Mật khẩu admin vừa được đặt lại bằng nút BOOT trên bo mạch.");
     }
-  } else {
-    since = 0;
-    fired = false;
-  }
+  } else { since = 0; done = false; }
 }
 
-// ====== LỊCH ÂM & NGÀY NGHỈ LỄ, TẾT VIỆT NAM ======
-// Thuật toán đổi dương lịch -> âm lịch của Hồ Ngọc Đức, múi giờ +7 (lịch Việt Nam)
-long jdFromDate(int dd, int mm, int yy) {
-  int a = (14 - mm) / 12; int y = yy + 4800 - a; int m = mm + 12 * a - 3;
-  return dd + (153 * m + 2) / 5 + 365L * y + y / 4 - y / 100 + y / 400 - 32045;
-}
-long newMoonDay(int k) {
-  double T = k / 1236.85, T2 = T * T, T3 = T2 * T, dr = PI / 180;
-  double J = 2415020.75933 + 29.53058868 * k + 0.0001178 * T2 - 0.000000155 * T3;
-  J += 0.00033 * sin((166.56 + 132.87 * T - 0.009173 * T2) * dr);
-  double M = 359.2242 + 29.10535608 * k - 0.0000333 * T2 - 0.00000347 * T3;
-  double Mp = 306.0253 + 385.81691806 * k + 0.0107306 * T2 + 0.00001236 * T3;
-  double F = 21.2964 + 390.67050646 * k - 0.0016528 * T2 - 0.00000239 * T3;
-  double C = (0.1734 - 0.000393 * T) * sin(M * dr) + 0.0021 * sin(2 * dr * M);
-  C = C - 0.4068 * sin(Mp * dr) + 0.0161 * sin(dr * 2 * Mp) - 0.0004 * sin(dr * 3 * Mp);
-  C = C + 0.0104 * sin(dr * 2 * F) - 0.0051 * sin(dr * (M + Mp));
-  C = C - 0.0074 * sin(dr * (M - Mp)) + 0.0004 * sin(dr * (2 * F + M));
-  C = C - 0.0004 * sin(dr * (2 * F - M)) - 0.0006 * sin(dr * (2 * F + Mp));
-  C = C + 0.0010 * sin(dr * (2 * F - Mp)) + 0.0005 * sin(dr * (2 * Mp + M));
-  double dt = (T < -11) ? 0.001 + 0.000839 * T + 0.0002261 * T2 - 0.00000845 * T3 - 0.000000081 * T * T3
-                        : -0.000278 + 0.000265 * T + 0.000262 * T2;
-  return (long)floor(J + C - dt + 0.5 + 7.0 / 24);
-}
-int sunLongitude(long jdn) {
-  double T = (jdn - 2451545.5 - 7.0 / 24) / 36525, T2 = T * T, dr = PI / 180;
-  double M = 357.52910 + 35999.05030 * T - 0.0001559 * T2 - 0.00000048 * T * T2;
-  double L0 = 280.46645 + 36000.76983 * T + 0.0003032 * T2;
-  double DL = (1.914600 - 0.004817 * T - 0.000014 * T2) * sin(dr * M)
-            + (0.019993 - 0.000101 * T) * sin(dr * 2 * M) + 0.000290 * sin(dr * 3 * M);
-  double L = (L0 + DL) * dr;
-  L = L - PI * 2 * floor(L / (PI * 2));
-  return (int)(L / PI * 6);
-}
-long lunarMonth11(int yy) {
-  long off = jdFromDate(31, 12, yy) - 2415021;
-  int k = (int)floor(off / 29.530588853);
-  long nm = newMoonDay(k);
-  if (sunLongitude(nm) >= 9) nm = newMoonDay(k - 1);
-  return nm;
-}
-int leapMonthOffset(long a11) {
-  int k = (int)floor((a11 - 2415021.076998695) / 29.530588853 + 0.5);
-  int last, i = 1, arc = sunLongitude(newMoonDay(k + i));
-  do { last = arc; i++; arc = sunLongitude(newMoonDay(k + i)); } while (arc != last && i < 14);
-  return i - 1;
-}
-// Trả về ngày, tháng âm lịch và cờ tháng nhuận
-void solarToLunar(int dd, int mm, int yy, int &ld, int &lm, bool &leap) {
-  long day = jdFromDate(dd, mm, yy);
-  int k = (int)floor((day - 2415021.076998695) / 29.530588853);
-  long ms = newMoonDay(k + 1);
-  if (ms > day) ms = newMoonDay(k);
-  long a11 = lunarMonth11(yy), b11 = a11;
-  if (a11 >= ms) a11 = lunarMonth11(yy - 1); else b11 = lunarMonth11(yy + 1);
-  ld = day - ms + 1;
-  int diff = (int)((ms - a11) / 29);
-  leap = false; lm = diff + 11;
-  if (b11 - a11 > 365) {
-    int lo = leapMonthOffset(a11);
-    if (diff >= lo) { lm = diff + 10; if (diff == lo) leap = true; }
-  }
-  if (lm > 12) lm -= 12;
-}
-
-// Ngày nghỉ do ba nhập trên web: mỗi dòng "dd/mm/yyyy" hoặc "dd/mm/yyyy-dd/mm/yyyy"
-long parseDMY(const String &s) {
-  int d, m, y;
-  if (sscanf(s.c_str(), "%d/%d/%d", &d, &m, &y) == 3 && y > 2000 && m >= 1 && m <= 12 && d >= 1 && d <= 31)
-    return jdFromDate(d, m, y);
-  return -1;
-}
-bool inExtraDays(long jdn) {
-  int start = 0;
-  while (start < (int)extraDays.length()) {
-    int nl = extraDays.indexOf('\n', start);
-    if (nl < 0) nl = extraDays.length();
-    String line = extraDays.substring(start, nl); line.trim();
-    start = nl + 1;
-    if (!line.length()) continue;
-    int dash = line.indexOf('-');
-    long a = parseDMY(dash < 0 ? line : line.substring(0, dash));
-    long b = dash < 0 ? a : parseDMY(line.substring(dash + 1));
-    if (a > 0 && b > 0 && jdn >= a && jdn <= b) return true;
-  }
-  return false;
-}
-
-// Trả về tên ngày nghỉ, hoặc "" nếu là ngày thường
-String holidayName(int d, int m, int y) {
-  if (d == 1 && m == 1) return "Tết Dương lịch";
-  if (d == 30 && m == 4) return "Giải phóng miền Nam";
-  if (d == 1 && m == 5) return "Quốc tế Lao động";
-  if (d == 2 && m == 9) return "Quốc khánh";
-  if (d == 27 && m == 7 && y >= 2027) return "Ngày Thương binh, liệt sĩ";
-  if (d == 24 && m == 11 && y >= 2026) return "Ngày Văn hóa Việt Nam";
-  // Lịch nghỉ chính thức từng năm (nghỉ bù, ngày liền kề Quốc khánh)
-  if (y == 2027 && ((d == 3 && m == 5) || (d == 3 && m == 9))) return "Nghỉ bù / liền kề";
-  int ld, lm; bool leap;
-  solarToLunar(d, m, y, ld, lm, leap);
-  if (!leap && ((lm == 12 && ld >= 28) || (lm == 1 && ld <= 5))) return "Tết Nguyên đán";
-  if (!leap && lm == 3 && ld == 10) return "Giỗ Tổ Hùng Vương";
-  if (inExtraDays(jdFromDate(d, m, y))) return "Ngày nghỉ thêm";
-  return "";
-}
-
-// Danh sách vài ngày nghỉ sắp tới để hiện trên web
-String upcomingHolidays(int count) {
-  struct tm t;
-  if (!getLocalTime(&t, 0)) return "Chưa có giờ";
-  time_t now = mktime(&t);
-  String out;
-  int found = 0;
-  for (int i = 0; i < 400 && found < count; i++) {
-    time_t x = now + (time_t)i * 86400;
-    struct tm dt; localtime_r(&x, &dt);
-    String n = holidayName(dt.tm_mday, dt.tm_mon + 1, dt.tm_year + 1900);
-    if (n.length()) {
-      char buf[16]; snprintf(buf, sizeof(buf), "%02d/%02d/%04d", dt.tm_mday, dt.tm_mon + 1, dt.tm_year + 1900);
-      out += String(buf) + ": " + n + "<br>";
-      found++;
-    }
-  }
-  return out.length() ? out : "Không có";
-}
-
-// ====== KIỂM TRA GIỜ ======
+// ====== KIỂM TRA GIỜ BÁO ======
 void checkAlarm() {
   struct tm t;
   if (!getLocalTime(&t, 0)) return;
@@ -332,52 +380,140 @@ void checkAlarm() {
   Alarm& a = alarms[t.tm_wday];
   if (a.on && t.tm_hour == a.h && t.tm_min == a.m && key != lastFiredKey && !ringing) {
     lastFiredKey = key;
-    if (holidayOn) {
-      String n = holidayName(t.tm_mday, t.tm_mon + 1, t.tm_year + 1900);
-      if (n.length()) { Serial.println("Hom nay nghi (" + n + "), khong bao thuc"); return; }
-    }
-    startRing();
+    ringAlarmHM = a.h * 60 + a.m;
+    startRing(false);
   }
 }
 
-// ====== TRANG WEB ======
-String two(int v) { return v < 10 ? "0" + String(v) : String(v); }
+// Có giờ báo hôm nay trong khoảng ±15 phút quanh thời điểm nowM không
+bool alarmNear(int wday, int nowM) {
+  const Alarm& a = alarms[wday];
+  return a.on && abs((a.h * 60 + a.m) - nowM) <= 15;
+}
 
-String htmlEsc(String s) {
-  s.replace("&", "&amp;"); s.replace("<", "&lt;"); s.replace("'", "&#39;"); s.replace("\"", "&quot;");
-  return s;
+// ====== ĐĂNG NHẬP: phiên ký bằng HMAC trong cookie ======
+// role: 0 chưa đăng nhập, 1 con, 2 ba
+String makeToken(int role, uint32_t ttl) {
+  uint32_t exp = timeOK() ? (uint32_t)time(nullptr) + ttl : 1;
+  uint32_t gen = role == 2 ? genAdmin : genCon;
+  String body = String(role) + "." + String(exp) + "." + String(gen);
+  return body + "." + hmacHex(body).substring(0, 32);
+}
+
+String cookieToken() {
+  String c = server.header("Cookie");
+  int i = c.indexOf("s=");
+  while (i > 0 && c[i - 1] != ' ' && c[i - 1] != ';') i = c.indexOf("s=", i + 1);
+  if (i < 0) return "";
+  int j = c.indexOf(';', i);
+  return c.substring(i + 2, j < 0 ? c.length() : j);
+}
+
+int currentRole() {
+  String t = cookieToken();
+  int p1 = t.indexOf('.'), p2 = t.indexOf('.', p1 + 1), p3 = t.indexOf('.', p2 + 1);
+  if (p1 < 0 || p2 < 0 || p3 < 0) return 0;
+  String body = t.substring(0, p3);
+  if (hmacHex(body).substring(0, 32) != t.substring(p3 + 1)) return 0;
+  int role = t.substring(0, p1).toInt();
+  uint32_t exp = t.substring(p1 + 1, p2).toInt();
+  uint32_t gen = t.substring(p2 + 1, p3).toInt();
+  if (role == 2 && gen != genAdmin) return 0;
+  if (role == 1 && (gen != genCon || conLocked)) return 0;
+  if (role != 1 && role != 2) return 0;
+  if (timeOK() && (uint32_t)time(nullptr) > exp) return 0;
+  return role;
+}
+
+void setSession(int role, bool remember) {
+  uint32_t ttl = role == 2 ? 86400UL : (remember ? 30UL * 86400 : 86400UL);
+  String ck = "s=" + makeToken(role, ttl) + "; Path=/; HttpOnly; SameSite=Lax";
+  if (remember) ck += "; Max-Age=" + String(ttl);
+  server.sendHeader("Set-Cookie", ck);
+}
+
+void redirectHome() { server.sendHeader("Location", "/"); server.send(303); }
+
+// Trả về true nếu đủ quyền; nếu không thì tự chuyển về trang đăng nhập
+bool requireRole(int need) {
+  int r = currentRole();
+  if (r >= need) return true;
+  if (r == 0) redirectHome();
+  else server.send(403, "text/html; charset=utf-8",
+         "<meta charset='utf-8'><p style='font-family:sans-serif'>Tài khoản này không có quyền. <a href='/'>Về trang chính</a></p>");
+  return false;
+}
+
+// ====== GIAO DIỆN ======
+const char CSS[] PROGMEM =
+  "<!DOCTYPE html><html><head><meta charset='utf-8'>"
+  "<meta name='viewport' content='width=device-width,initial-scale=1'><title>Báo thức</title><style>"
+  "body{font-family:-apple-system,sans-serif;max-width:440px;margin:auto;padding:12px;color:#222}"
+  "h2{margin:6px 0 10px}td{padding:5px}input[type=time]{font-size:18px}"
+  "button{font-size:16px;padding:9px 13px;margin:6px 4px 0 0;border-radius:8px;border:1px solid #bbb;background:#f6f6f6}"
+  ".pri{background:#0a7cff;color:#fff;border:0}.dan{color:#b00}"
+  "fieldset{margin-top:14px;border:1px solid #ddd;border-radius:10px}legend{font-weight:600}"
+  "input[type=text],input[type=password],textarea{width:95%;font-size:16px;padding:6px;border:1px solid #ccc;border-radius:6px}"
+  ".sm{font-size:13px;color:#666}.tag{border-radius:6px;padding:1px 7px;font-size:13px}"
+  ".g{background:#e3f4e6;color:#1f7a34}.y{background:#fbefd5;color:#8a5a00}.r{background:#fbe3e3;color:#a32020}"
+  ".box{background:#f3f3f3;border-radius:8px;padding:8px 10px;display:inline-block;margin:0 6px 6px 0;min-width:120px}"
+  ".lg td{border-bottom:1px solid #eee;font-size:14px}"
+  "</style></head><body>";
+
+void sendPage(const String& body) {
+  server.send(200, "text/html; charset=utf-8", String(FPSTR(CSS)) + body + "</body></html>");
+}
+
+void pageLogin(const String& err) {
+  String h = "<div style='max-width:320px;margin:40px auto;text-align:center'>"
+             "<div style='font-size:34px'>⏰</div><h2>Báo thức</h2><p class='sm'>Đăng nhập để tiếp tục</p>"
+             "<form method='POST' action='/login' style='text-align:left'>"
+             "<p>Tên đăng nhập<br><input type='text' name='u' autocapitalize='none' autocomplete='username'></p>"
+             "<p>Mật khẩu<br><input type='password' name='p' autocomplete='current-password'></p>"
+             "<p><label><input type='checkbox' name='r' checked> Ghi nhớ đăng nhập trên máy này</label></p>"
+             "<button class='pri' style='width:100%'>Đăng nhập</button></form>";
+  if (err.length()) h += "<p class='dan'>" + err + "</p>";
+  h += "</div>";
+  sendPage(h);
+}
+
+void pageFirstPass(const String& err) {
+  String h = "<h2>Đổi mật khẩu admin</h2>"
+             "<p>Đây là lần đầu đăng nhập tài khoản ba. Hãy đặt mật khẩu mới chỉ ba biết "
+             "(ít nhất 8 ký tự, khác 12345678).</p>"
+             "<form method='POST' action='/firstpass'>"
+             "<p>Mật khẩu mới<br><input type='password' name='p1'></p>"
+             "<p>Nhập lại<br><input type='password' name='p2'></p>"
+             "<button class='pri'>Lưu mật khẩu</button></form>";
+  if (err.length()) h += "<p class='dan'>" + err + "</p>";
+  sendPage(h);
 }
 
 String fileInfo(const char* path) {
-  if (!FFat.exists(path)) return "<span style='color:red'>chưa có</span>";
+  if (!FFat.exists(path)) return "<span class='dan'>chưa có</span>";
   File f = FFat.open(path);
   String s = String(f.size() / 1024) + " KB";
   f.close();
   return s;
 }
 
-void handleRoot() {
+String headerBlock(int role) {
   struct tm t;
   String now = getLocalTime(&t, 0)
     ? String(TEN_THU[t.tm_wday]) + " " + two(t.tm_hour) + ":" + two(t.tm_min)
     : "Chưa lấy được giờ";
+  String h = "<h2>⏰ Báo thức</h2><p class='sm'>Đăng nhập: <b>" +
+             String(role == 2 ? "ba (admin)" : "con") + "</b> · <a href='/logout'>Đăng xuất</a></p>"
+             "<p>Giờ máy: <b>" + now + "</b><br>Trạng thái: <b>" + String(ringing ? "ĐANG KÊU" : "Chờ") + "</b></p>";
+  if (!timeOK())
+    h += "<button onclick=\"fetch('/settime',{method:'POST',headers:{'Content-Type':"
+         "'application/x-www-form-urlencoded'},body:'t='+Math.floor(Date.now()/1000)})"
+         ".then(()=>location.reload())\">Lấy giờ từ điện thoại</button>";
+  return h;
+}
 
-  String h = F("<!DOCTYPE html><html><head><meta charset='utf-8'>"
-    "<meta name='viewport' content='width=device-width,initial-scale=1'>"
-    "<title>Báo thức</title><style>"
-    "body{font-family:sans-serif;max-width:420px;margin:auto;padding:12px}"
-    "tr td{padding:6px}input[type=time]{font-size:18px}"
-    "button{font-size:17px;padding:10px 14px;margin:6px 4px 0 0}"
-    "fieldset{margin-top:14px;border-radius:8px}"
-    "</style></head><body><h2>⏰ Báo thức cho con</h2>");
-  h += "<p>Giờ máy: <b>" + now + "</b><br>Trạng thái: <b>" +
-       String(ringing ? "ĐANG KÊU" : "Chờ") + "</b><br>WiFi: <b>" +
-       (WiFi.status() == WL_CONNECTED ? htmlEsc(wifiSsid) : String("chưa kết nối")) + "</b></p>"
-       "<button onclick=\"fetch('/settime',{method:'POST',headers:{'Content-Type':"
-       "'application/x-www-form-urlencoded'},body:'t='+Math.floor(Date.now()/1000)})"
-       ".then(()=>location.reload())\">Lấy giờ từ điện thoại</button>";
-
-  h += "<form method='POST' action='/save'><table>";
+String alarmBlock(int role) {
+  String h = "<form method='POST' action='/save'><table>";
   for (int i = 1; i <= 7; i++) {
     int d = i % 7;
     h += "<tr><td><label><input type='checkbox' name='on" + String(d) + "'" +
@@ -385,159 +521,205 @@ void handleRoot() {
          "<td><input type='time' name='t" + String(d) + "' value='" +
          two(alarms[d].h) + ":" + two(alarms[d].m) + "'></td></tr>";
   }
-  h += "</table><p>Âm lượng: <b>to hết cỡ</b></p>"
-       "<p><label><input type='checkbox' name='hol'" + String(holidayOn ? " checked" : "") +
-       "> <b>Không báo vào ngày nghỉ lễ, Tết</b></label><br>"
-       "<span style='font-size:13px'>Tự tính theo lịch Việt Nam: Tết Dương lịch, Tết Nguyên đán "
-       "(28 tháng Chạp đến mùng 5), Giỗ Tổ, 30/4, 1/5, 27/7, 2/9, 24/11.</span></p>"
-       "<p>Ngày nghỉ thêm (nghỉ bù, nghỉ hè, trường cho nghỉ...):<br>"
-       "<textarea name='extra' rows='3' style='width:95%;font-size:16px' "
-       "placeholder='Mỗi dòng 1 ngày hoặc 1 khoảng, ví dụ:&#10;03/05/2027&#10;01/06/2027-15/08/2027'>" +
-       htmlEsc(extraDays) + "</textarea></p>"
-       "<p style='font-size:13px'><b>Ngày nghỉ sắp tới:</b><br>" + upcomingHolidays(5) + "</p>"
-       "<button type='submit'>Lưu</button></form>"
+  h += "</table><p class='sm'>Âm lượng: to hết cỡ</p><button class='pri' type='submit'>Lưu</button></form>"
        "<form method='POST' action='/test' style='display:inline'><button>Thử chuông</button></form>"
-       "<form method='POST' action='/off' style='display:inline'><button>Tắt</button></form>";
+       "<form method='POST' action='/off' style='display:inline'><button>Tắt chuông</button></form>";
+  if (role == 2)
+    h += "<form method='POST' action='/alloff' style='display:inline'><button class='dan'>Tắt tất cả giờ báo</button></form>";
+  return h;
+}
 
-  // ---- Gõ chữ, loa đọc lên ----
-  h += "<fieldset><legend>Nói qua loa</legend>"
-       "<form method='POST' action='/speak'>"
-       "<textarea id='tt' name='t' maxlength='200' rows='3' style='width:95%;font-size:17px' "
-       "placeholder='Gõ câu muốn loa đọc...'></textarea><br>"
+String fileBlock() {
+  return "<fieldset><legend>File âm thanh (MP3)</legend>"
+         "<p>Nhạc báo thức: " + fileInfo(FILE_NHAC) + "</p>"
+         "<form method='POST' action='/up1' enctype='multipart/form-data'>"
+         "<input type='file' name='f' accept='.mp3,audio/mpeg'><button>Tải lên</button></form>"
+         "<p>Giọng nhắc (sau 3 phút): " + fileInfo(FILE_GIONG) + "</p>"
+         "<form method='POST' action='/up2' enctype='multipart/form-data'>"
+         "<input type='file' name='f' accept='.mp3,audio/mpeg'><button>Tải lên</button></form>"
+         "<p class='sm'>Còn trống: " + String((FFat.totalBytes() - FFat.usedBytes()) / 1024) + " KB</p></fieldset>";
+}
+
+String logBlock() {
+  time_t now = time(nullptr);
+  uint32_t sum = 0; int cntOk = 0, cntMiss = 0;
+  for (int i = 0; i < logCount; i++) {
+    if (!timeOK() || (time_t)logs[i].start < now - 7 * 86400) continue;
+    if (logs[i].how == 1) cntMiss++; else { sum += logs[i].secs; cntOk++; }
+  }
+  String avg = cntOk ? (sum / cntOk < 60 ? String("dưới 1 phút") : String(sum / cntOk / 60) + " phút") : String("—");
+  String h = "<fieldset><legend>Nhật ký giờ dậy</legend>"
+             "<div class='box'><span class='sm'>Trung bình 7 ngày</span><br><b>" + avg + "</b></div>"
+             "<div class='box'><span class='sm'>Không bấm (7 ngày)</span><br><b>" + String(cntMiss) + " lần</b></div>";
+  if (!logCount) h += "<p class='sm'>Chưa có lần báo nào.</p>";
+  else {
+    h += "<table class='lg' style='width:100%;border-collapse:collapse'><tr class='sm'><td>Ngày</td><td>Báo</td><td>Tắt</td><td>Kết quả</td></tr>";
+    for (int i = 0; i < logCount; i++) {
+      const LogE& e = logs[i];
+      time_t st = e.start; struct tm t; localtime_r(&st, &t);
+      String day = String(THU_NGAN[t.tm_wday]) + " " + two(t.tm_mday) + "/" + two(t.tm_mon + 1);
+      String bao = two(e.alarmHM / 60) + ":" + two(e.alarmHM % 60);
+      String tat = e.how == 1 ? String("—") : epochHM(st + e.secs);
+      String sau = e.secs < 60 ? String("Dưới 1 phút") : String(e.secs / 60) + " phút";
+      String kq;
+      if (e.how == 1) kq = "<span class='tag r'>Không bấm</span> <span class='sm'>tự tắt</span>";
+      else {
+        kq = "<span class='tag " + String(e.secs < 180 ? "g" : "y") + "'>" + (e.secs < 180 ? sau : "quá 3 phút (" + sau + ")") + "</span>";
+        if (e.how == 2) kq += " <span class='sm'>tắt trên điện thoại</span>";
+        if (e.how == 3) kq += " <span class='sm'>ba tắt</span>";
+      }
+      h += "<tr><td>" + day + "</td><td>" + bao + "</td><td>" + tat + "</td><td>" + kq + "</td></tr>";
+    }
+    h += "</table>";
+  }
+  h += "<p class='sm'>Xanh: dưới 3 phút · Vàng: quá 3 phút · Đỏ: không bấm</p>"
+       "<form method='POST' action='/logclear' onsubmit=\"return confirm('Xóa toàn bộ nhật ký?')\">"
+       "<button class='dan'>Xóa nhật ký</button></form></fieldset>";
+  return h;
+}
+
+void pageCon() {
+  String h = headerBlock(1) + alarmBlock(1) + fileBlock();
+  sendPage(h);
+}
+
+void pageAdmin(const String& msg) {
+  String h = headerBlock(2);
+  if (msg.length()) h += "<p style='background:#e8f2ff;padding:8px;border-radius:8px'>" + msg + "</p>";
+  h += alarmBlock(2);
+
+  h += "<fieldset><legend>Nói qua loa</legend><form method='POST' action='/speak'>"
+       "<textarea id='tt' name='t' maxlength='200' rows='3' placeholder='Gõ câu muốn loa đọc...'></textarea><br>"
        "<button type='button' onclick=\"tt.value='Con ơi dậy đi học thôi'\">Dậy đi học</button>"
        "<button type='button' onclick=\"tt.value='Con xuống ăn cơm nhé'\">Ăn cơm</button>"
        "<button type='button' onclick=\"tt.value='Đến giờ đi ngủ rồi con'\">Đi ngủ</button>"
-       "<p>Âm lượng: <select name='v' style='font-size:17px'>"
-       "<option value='10'>Nhỏ</option><option value='15' selected>Vừa</option>"
-       "<option value='21'>To</option></select> "
-       "<button type='submit' style='background:#0a7cff;color:#fff;border:0;border-radius:8px'>Đọc</button></p>"
-       "</form>";
-  if (WiFi.status() != WL_CONNECTED)
-    h += "<p style='color:red;font-size:13px'>Cần WiFi nhà có Internet mới đọc được.</p>";
-  h += "</fieldset>";
+       "<p>Âm lượng: <select name='v' style='font-size:16px'><option value='10'>Nhỏ</option>"
+       "<option value='15' selected>Vừa</option><option value='21'>To</option></select> "
+       "<button class='pri' type='submit'>Đọc</button></p></form></fieldset>";
 
-  h += "<fieldset><legend>File âm thanh (MP3)</legend>"
-       "<p>Nhạc báo thức: " + fileInfo(FILE_NHAC) + "</p>"
-       "<form method='POST' action='/up1' enctype='multipart/form-data'>"
-       "<input type='file' name='f' accept='.mp3,audio/mpeg'><button>Tải lên</button></form>"
-       "<p>Giọng nhắc: " + fileInfo(FILE_GIONG) + "</p>"
-       "<form method='POST' action='/up2' enctype='multipart/form-data'>"
-       "<input type='file' name='f' accept='.mp3,audio/mpeg'><button>Tải lên</button></form>"
-       "<p style='font-size:13px'>Còn trống: " + String((FFat.totalBytes() - FFat.usedBytes()) / 1024) +
-       " KB</p></fieldset>";
+  h += logBlock();
+  h += fileBlock();
 
-  h += "<fieldset><legend>WiFi nhà</legend>"
-       "<form method='POST' action='/wifi'>"
-       "<p>Tên WiFi:<br><input name='s' value='" + htmlEsc(wifiSsid) + "' style='width:95%;font-size:16px'></p>"
-       "<p>Mật khẩu:<br><input name='p' type='password' style='width:95%;font-size:16px'></p>"
+  h += "<fieldset><legend>Thông báo về điện thoại</legend><form method='POST' action='/notify'>"
+       "<p>Mã ntfy<br><input type='text' name='n' autocapitalize='none' value='" + htmlEsc(ntfyTopic) + "'></p>"
+       "<p>Ping URL healthchecks.io<br><input type='text' name='u' autocapitalize='none' value='" + htmlEsc(pingUrl) + "'></p>"
+       "<button class='pri'>Lưu</button></form>"
+       "<form method='POST' action='/notifytest' style='display:inline'><button>Gửi thử</button></form>"
+       "<p class='sm'>Để trống ô nào thì tính năng đó tắt. Tín hiệu \"còn sống\" gửi mỗi 5 phút.</p></fieldset>";
+
+  h += "<fieldset><legend>Tài khoản</legend>"
+       "<form method='POST' action='/acct'><input type='hidden' name='a' value='admin'>"
+       "<p><b>Mật khẩu ba (admin)</b><br><input type='password' name='p1' placeholder='Mật khẩu mới (ít nhất 8 ký tự)'><br>"
+       "<input type='password' name='p2' placeholder='Nhập lại' style='margin-top:4px'></p><button>Đổi mật khẩu ba</button></form>"
+       "<form method='POST' action='/acct'><input type='hidden' name='a' value='con'>"
+       "<p><b>Mật khẩu con (kienky)</b><br><input type='password' name='p1' placeholder='Mật khẩu mới (ít nhất 4 ký tự)'><br>"
+       "<input type='password' name='p2' placeholder='Nhập lại' style='margin-top:4px'></p><button>Đổi mật khẩu con</button></form>"
+       "<p>Tài khoản con: <b>" + String(conLocked ? "ĐANG KHÓA" : "đang mở") + "</b></p>"
+       "<form method='POST' action='/acct' style='display:inline'><input type='hidden' name='a' value='" +
+       String(conLocked ? "unlock" : "lock") + "'><button>" + String(conLocked ? "Mở khóa con" : "Tạm khóa con") + "</button></form>"
+       "<form method='POST' action='/acct' style='display:inline'><input type='hidden' name='a' value='conlogout'>"
+       "<button>Đăng xuất con khỏi mọi máy</button></form></fieldset>";
+
+  h += "<fieldset><legend>WiFi</legend><form method='POST' action='/wifi'>"
+       "<p>WiFi nhà: <b>" + String(WiFi.status() == WL_CONNECTED ? htmlEsc(wifiSsid) : String("chưa kết nối")) + "</b></p>"
+       "<p>Tên WiFi<br><input type='text' name='s' value='" + htmlEsc(wifiSsid) + "'></p>"
+       "<p>Mật khẩu<br><input type='password' name='p'></p>"
        "<button>Lưu và khởi động lại</button></form>"
-       "<p style='font-size:13px'>Không vào được WiFi nhà, mạch tự phát WiFi tên <b>" +
-       String(AP_NAME) + "</b>, mật khẩu <b>" + String(AP_PASS) + "</b>.</p>"
-       "</fieldset>"
-       "<fieldset><legend>Cập nhật code</legend>"
+       "<form method='POST' action='/appass'><p><b>Mật khẩu WiFi riêng \"BaoThuc\"</b> (khi mất WiFi nhà)<br>"
+       "<input type='password' name='p' placeholder='Ít nhất 8 ký tự'></p><button>Đổi</button></form></fieldset>";
+
+  h += "<fieldset><legend>Cập nhật code</legend>"
        "<p>Phiên bản đang chạy: <b>v" + String(FW_VERSION) + "</b><br>"
-       "<span style='font-size:13px'>Lần kiểm tra gần nhất: " + otaMsg + "</span></p>"
+       "<span class='sm'>Tự kiểm tra lúc 9:00 sáng mỗi ngày. Lần gần nhất: " + otaMsg + "</span></p>"
        "<form method='POST' action='/checkupdate'><button>Kiểm tra cập nhật ngay</button></form>"
-       "<p style='font-size:13px'>Hoặc tải file .bin lên bằng tay:</p>"
+       "<p class='sm'>Hoặc tải file .bin lên bằng tay:</p>"
        "<form method='POST' action='/update' enctype='multipart/form-data'>"
-       "<input type='file' name='f' accept='.bin'><button>Cập nhật</button></form>"
-       "<p style='font-size:13px'>Chọn file <b>bao_thuc_con.ino.bin</b>. Chờ khoảng 1 phút, mạch tự khởi động lại.</p>"
-       "</fieldset>"
-       "<fieldset><legend>Mật khẩu trang web</legend>"
-       "<form method='POST' action='/webpass'>"
-       "<p>Mật khẩu mới:<br><input name='p1' type='password' style='width:95%;font-size:16px'></p>"
-       "<p>Nhập lại:<br><input name='p2' type='password' style='width:95%;font-size:16px'></p>"
-       "<button>Đổi mật khẩu</button></form>"
-       "<p style='font-size:13px'>Tên đăng nhập: <b>admin</b>. Quên mật khẩu: giữ nút trên hộp, "
-       "bấm RST (hoặc rút cắm điện), giữ tiếp 3 giây → mật khẩu về <b>12345678</b>.</p>"
-       "</fieldset></body></html>";
-  server.send(200, "text/html; charset=utf-8", h);
+       "<input type='file' name='f' accept='.bin'><button>Cập nhật</button></form></fieldset>"
+       "<p class='sm' style='margin-top:16px'>Quên mật khẩu ba: mở hộp, giữ nút BOOT trên bo 5 giây.</p>";
+  sendPage(h);
 }
 
-void redirectHome() { server.sendHeader("Location", "/"); server.send(303); }
+// ====== XỬ LÝ ĐĂNG NHẬP ======
+int userIndex(const String& u) { return u == USER_ADMIN ? 0 : (u == USER_CON ? 1 : 2); }
 
-// ====== MẬT KHẨU TRANG WEB ======
-// Khi mạch đang phát WiFi riêng BaoThuc thì không hỏi (WiFi đó đã có mật khẩu)
-bool authOK() { return apMode || server.authenticate(WEB_USER, webPass.c_str()); }
-
-bool needAuth() {
-  if (authOK()) return false;
-  server.requestAuthentication(BASIC_AUTH, "BaoThuc", "Sai mat khau");
-  return true;
-}
-
-// ====== CẬP NHẬT TỰ ĐỘNG TỪ GITHUB ======
-// GitHub tự biên dịch code thành file .bin và đăng lên mục Releases.
-// Mạch đọc version.txt; nếu số lớn hơn FW_VERSION thì tải .bin về và tự cập nhật.
-
-String ghUrl(const char* file) {
-  return String("https://github.com/") + GH_OWNER + "/" + GH_REPO +
-         "/releases/latest/download/" + file;
-}
-
-int fetchRemoteVersion() {
-  WiFiClientSecure client;
-  client.setInsecure();
-  HTTPClient http;
-  http.setFollowRedirects(HTTPC_STRICT_FOLLOW_REDIRECTS);
-  http.setTimeout(15000);
-  int v = -1;
-  if (http.begin(client, ghUrl("version.txt"))) {
-    if (http.GET() == 200) v = http.getString().toInt();
-    http.end();
+void handleLogin() {
+  String u = server.arg("u"); u.trim(); u.toLowerCase();
+  String p = server.arg("p");
+  bool remember = server.hasArg("r");
+  int ui = userIndex(u);
+  if (lockUntilMs[ui] && (int32_t)(millis() - lockUntilMs[ui]) < 0) {
+    pageLogin("Gõ sai quá nhiều lần. Thử lại sau " + String((lockUntilMs[ui] - millis()) / 60000 + 1) + " phút.");
+    return;
   }
-  return v;
-}
-
-void checkOnlineUpdate() {
-  if (WiFi.status() != WL_CONNECTED) { otaMsg = "Không có Internet"; return; }
-  if (ringing) { otaMsg = "Đang báo thức, để lần sau"; return; }
-  int rv = fetchRemoteVersion();
-  Serial.printf("Kiem tra cap nhat: may v%d, GitHub v%d\n", FW_VERSION, rv);
-  if (rv < 0)            { otaMsg = "Không đọc được bản mới trên GitHub"; return; }
-  if (rv <= FW_VERSION)  { otaMsg = "Đang là bản mới nhất"; return; }
-
-  otaMsg = "Đang tải bản v" + String(rv) + "...";
-  audio.stopSong();
-  WiFiClientSecure client;
-  client.setInsecure();
-  httpUpdate.setFollowRedirects(HTTPC_STRICT_FOLLOW_REDIRECTS);
-  httpUpdate.rebootOnUpdate(true);           // xong thì tự khởi động lại
-  t_httpUpdate_return r = httpUpdate.update(client, ghUrl("bao_thuc_con.ino.bin"));
-  if (r == HTTP_UPDATE_FAILED) {
-    otaMsg = "Lỗi cập nhật: " + httpUpdate.getLastErrorString();
-    Serial.println(otaMsg);
+  int role = 0;
+  if (ui == 0 && hashPass(USER_ADMIN, p) == hashAdmin) role = 2;
+  if (ui == 1 && hashPass(USER_CON, p) == hashCon) role = conLocked ? -1 : 1;
+  if (role == -1) { pageLogin("Tài khoản con đang tạm khóa. Hỏi ba nhé."); return; }
+  if (role == 0) {
+    if (++failCount[ui] >= 5) {
+      failCount[ui] = 0;
+      lockUntilMs[ui] = millis() + 300000UL;
+      notify("Có người đăng nhập sai 5 lần vào tài khoản " + String(ui == 0 ? "admin" : (ui == 1 ? "kienky" : "lạ")) +
+             " lúc " + nowHM() + ". Đã khóa đăng nhập 5 phút.");
+    }
+    pageLogin("Sai tên hoặc mật khẩu.");
+    return;
   }
+  failCount[ui] = 0;
+  setSession(role, remember);
+  redirectHome();
 }
 
-void handleCheckUpdate() {
-  otaCheckPending = true;                    // làm trong loop() sau khi trả trang
-  server.send(200, "text/html; charset=utf-8",
-    "<meta charset='utf-8'><meta name='viewport' content='width=device-width'>"
-    "<meta http-equiv='refresh' content='60;url=/'>"
-    "<p style='font-family:sans-serif'>Đang kiểm tra bản mới trên GitHub...<br>"
-    "Nếu có bản mới, mạch sẽ tự cập nhật và khởi động lại (khoảng 1 phút).<br>"
-    "Trang sẽ tự quay về sau 60 giây.</p>");
+void handleLogout() {
+  server.sendHeader("Set-Cookie", "s=; Path=/; Max-Age=0");
+  redirectHome();
 }
 
-void handleWebPass() {
+void handleRoot() {
+  int role = currentRole();
+  if (role == 0) { pageLogin(""); return; }
+  if (role == 2 && adminMustChange) { pageFirstPass(""); return; }
+  if (role == 2) pageAdmin(""); else pageCon();
+}
+
+void handleFirstPass() {
+  if (currentRole() != 2) { redirectHome(); return; }
   String p1 = server.arg("p1"), p2 = server.arg("p2");
-  String msg;
-  if (p1.length() < 4)      msg = "Mật khẩu phải có ít nhất 4 ký tự.";
-  else if (p1 != p2)        msg = "Hai lần nhập không giống nhau.";
-  else {
-    webPass = p1;
-    prefs.begin("baothuc", false);
-    prefs.putString("wpass", webPass);
-    prefs.end();
-    msg = "Đã đổi mật khẩu. Trình duyệt sẽ hỏi lại mật khẩu mới.";
-  }
-  server.send(200, "text/html; charset=utf-8",
-    "<meta charset='utf-8'><meta name='viewport' content='width=device-width'>"
-    "<p style='font-family:sans-serif'>" + msg + "</p><p><a href='/'>Về trang chính</a></p>");
+  if (p1.length() < 8 || p1 == PASS_MACDINH) { pageFirstPass("Mật khẩu phải có ít nhất 8 ký tự và khác 12345678."); return; }
+  if (p1 != p2) { pageFirstPass("Hai lần nhập không giống nhau."); return; }
+  hashAdmin = hashPass(USER_ADMIN, p1);
+  adminMustChange = false;
+  genAdmin++;
+  saveSecurity();
+  setSession(2, false);
+  redirectHome();
 }
 
-// Gõ chữ trên điện thoại -> loa đọc bằng giọng tiếng Việt (Google, cần Internet)
+// ====== XỬ LÝ CÁC NÚT ======
+void handleSave(int role) {
+  String changes;
+  for (int d = 0; d < 7; d++) {
+    Alarm old = alarms[d];
+    alarms[d].on = server.hasArg("on" + String(d));
+    String v = server.arg("t" + String(d));
+    if (v.length() >= 5) { alarms[d].h = v.substring(0, 2).toInt(); alarms[d].m = v.substring(3, 5).toInt(); }
+    if (role == 1 && (old.on != alarms[d].on || (alarms[d].on && (old.h != alarms[d].h || old.m != alarms[d].m)))) {
+      String a = old.on ? two(old.h) + ":" + two(old.m) : String("tắt");
+      String b = alarms[d].on ? two(alarms[d].h) + ":" + two(alarms[d].m) : String("tắt");
+      changes += String(changes.length() ? "; " : "") + TEN_THU[d] + " " + a + " → " + b;
+    }
+  }
+  saveAlarms();
+  if (changes.length()) notify("Con vừa đổi giờ báo: " + changes + ".");
+  redirectHome();
+}
+
+void handleAllOff() {
+  for (int d = 0; d < 7; d++) alarms[d].on = 0;
+  saveAlarms();
+  redirectHome();
+}
+
 void handleSpeak() {
   String text = server.arg("t");
   text.trim();
@@ -551,48 +733,50 @@ void handleSpeak() {
   redirectHome();
 }
 
-void handleSetTime() {               // lấy giờ từ trình duyệt điện thoại
+void handleSetTime() {
   long epoch = server.arg("t").toInt();
   if (epoch > 1700000000) {
     struct timeval tv = { epoch, 0 };
     settimeofday(&tv, nullptr);
-    Serial.println("Da lay gio tu dien thoai");
   }
   server.send(200, "text/plain", "OK");
 }
 
-// ====== CẬP NHẬT CODE QUA WEB (OTA) ======
-bool otaAllowed = false;
-
-void handleOtaUpload() {
-  HTTPUpload& up = server.upload();
-  if (up.status == UPLOAD_FILE_START) {
-    otaAllowed = authOK();                       // phải đăng nhập đúng mật khẩu
-    if (!otaAllowed) { Serial.println("OTA: chua dang nhap"); return; }
-    if (ringing) turnOff();
-    Serial.println("OTA: bat dau cap nhat");
-    Update.begin(UPDATE_SIZE_UNKNOWN);
-  } else if (!otaAllowed) {
-    return;
-  } else if (up.status == UPLOAD_FILE_WRITE) {
-    Update.write(up.buf, up.currentSize);
-  } else if (up.status == UPLOAD_FILE_END) {
-    Update.end(true);
-    Serial.printf("OTA: xong %u byte\n", up.totalSize);
-  } else if (up.status == UPLOAD_FILE_ABORTED) {
-    Update.abort();
-  }
+void handleNotifySave() {
+  String n = server.arg("n"); n.trim();
+  String u = server.arg("u"); u.trim();
+  xSemaphoreTake(cfgMutex, portMAX_DELAY);
+  ntfyTopic = n; pingUrl = u;
+  xSemaphoreGive(cfgMutex);
+  prefs.begin("baothuc", false);
+  prefs.putString("ntfy", n);
+  prefs.putString("ping", u);
+  prefs.end();
+  pageAdmin("Đã lưu cài đặt thông báo.");
 }
 
-void handleOtaDone() {
-  bool ok = otaAllowed && !Update.hasError() && Update.isFinished();
-  server.send(200, "text/html; charset=utf-8",
-    String("<meta charset='utf-8'><meta name='viewport' content='width=device-width'>"
-           "<p style='font-family:sans-serif'>") +
-    (ok ? "Cập nhật xong. Mạch đang khởi động lại, chờ 30 giây rồi mở lại trang."
-        : (otaAllowed ? "Lỗi cập nhật: kiểm tra đúng file .bin chưa." : "Sai mật khẩu.")) +
-    "</p><p><a href='/'>Về trang chính</a></p>");
-  if (ok) { delay(1500); ESP.restart(); }
+void handleAcct() {
+  String a = server.arg("a");
+  String p1 = server.arg("p1"), p2 = server.arg("p2");
+  String msg;
+  if (a == "admin") {
+    if (p1.length() < 8 || p1 == PASS_MACDINH) msg = "Mật khẩu ba phải có ít nhất 8 ký tự và khác 12345678.";
+    else if (p1 != p2) msg = "Hai lần nhập không giống nhau.";
+    else {
+      hashAdmin = hashPass(USER_ADMIN, p1);
+      genAdmin++;                                  // đăng xuất ba khỏi các máy khác
+      saveSecurity();
+      setSession(2, false);
+      msg = "Đã đổi mật khẩu ba. Các máy khác đang đăng nhập ba đã bị đăng xuất.";
+    }
+  } else if (a == "con") {
+    if (p1.length() < 4) msg = "Mật khẩu con phải có ít nhất 4 ký tự.";
+    else if (p1 != p2) msg = "Hai lần nhập không giống nhau.";
+    else { hashCon = hashPass(USER_CON, p1); genCon++; saveSecurity(); msg = "Đã đổi mật khẩu con."; }
+  } else if (a == "lock")      { conLocked = true;  genCon++; saveSecurity(); msg = "Đã tạm khóa tài khoản con."; }
+  else if (a == "unlock")      { conLocked = false; saveSecurity(); msg = "Đã mở khóa tài khoản con."; }
+  else if (a == "conlogout")   { genCon++; saveSecurity(); msg = "Đã đăng xuất con khỏi mọi máy."; }
+  pageAdmin(msg);
 }
 
 void handleWifi() {
@@ -600,115 +784,241 @@ void handleWifi() {
   prefs.putString("ssid", server.arg("s"));
   prefs.putString("pass", server.arg("p"));
   prefs.end();
-  server.send(200, "text/html; charset=utf-8",
-    "<meta charset='utf-8'><meta name='viewport' content='width=device-width'>"
-    "<p style='font-family:sans-serif'>Đã lưu. Mạch đang khởi động lại...<br>"
-    "Điện thoại chuyển về WiFi nhà rồi mở <b>http://baothuc.local</b></p>");
+  sendPage("<p>Đã lưu. Mạch đang khởi động lại...<br>Điện thoại chuyển về WiFi nhà rồi mở <b>http://baothuc.local</b></p>");
   delay(1500);
   ESP.restart();
 }
 
-void handleSave() {
-  for (int d = 0; d < 7; d++) {
-    alarms[d].on = server.hasArg("on" + String(d));
-    String v = server.arg("t" + String(d));
-    if (v.length() >= 5) { alarms[d].h = v.substring(0, 2).toInt(); alarms[d].m = v.substring(3, 5).toInt(); }
-  }
-  if (server.hasArg("vol")) maxVol = constrain(server.arg("vol").toInt(), 5, 21);
-  holidayOn = server.hasArg("hol");
-  extraDays = server.arg("extra");
-  extraDays.replace("\r", "");
-  if (extraDays.length() > 600) extraDays = extraDays.substring(0, 600);
-  saveSettings();
-  redirectHome();
+void handleApPass() {
+  String p = server.arg("p");
+  if (p.length() < 8) { pageAdmin("Mật khẩu WiFi BaoThuc phải có ít nhất 8 ký tự."); return; }
+  apPass = p;
+  saveSecurity();
+  pageAdmin("Đã đổi mật khẩu WiFi BaoThuc.");
 }
 
-bool uploadAllowed = false;
+// ====== CẬP NHẬT TỪ GITHUB ======
+String ghUrl(const char* file) {
+  return String("https://github.com/") + GH_OWNER + "/" + GH_REPO + "/releases/latest/download/" + file;
+}
+
+int fetchRemoteVersion() {
+  WiFiClientSecure client; client.setInsecure();
+  HTTPClient http;
+  http.setFollowRedirects(HTTPC_STRICT_FOLLOW_REDIRECTS);
+  http.setTimeout(15000);
+  int v = -1;
+  if (http.begin(client, ghUrl("version.txt"))) {
+    if (http.GET() == 200) v = http.getString().toInt();
+    http.end();
+  }
+  return v;
+}
+
+void checkOnlineUpdate() {
+  String when = nowHM();
+  if (WiFi.status() != WL_CONNECTED) { otaMsg = when + " – không có Internet"; return; }
+  if (ringing) { otaMsg = when + " – đang báo thức, để lần sau"; return; }
+  int rv = fetchRemoteVersion();
+  Serial.printf("Kiem tra cap nhat: may v%d, GitHub v%d\n", FW_VERSION, rv);
+  if (rv < 0)           { otaMsg = when + " – không đọc được bản mới trên GitHub"; return; }
+  if (rv <= FW_VERSION) { otaMsg = when + " – đang là bản mới nhất"; return; }
+  otaMsg = when + " – đang tải bản v" + String(rv) + "...";
+  otaBusy = true;
+  audio.stopSong();
+  WiFiClientSecure client; client.setInsecure();
+  httpUpdate.setFollowRedirects(HTTPC_STRICT_FOLLOW_REDIRECTS);
+  httpUpdate.rebootOnUpdate(true);
+  t_httpUpdate_return r = httpUpdate.update(client, ghUrl("bao_thuc_con.ino.bin"));
+  otaBusy = false;
+  if (r == HTTP_UPDATE_FAILED) otaMsg = when + " – lỗi cập nhật: " + httpUpdate.getLastErrorString();
+}
+
+void handleCheckUpdate() {
+  otaCheckPending = true;
+  sendPage("<meta http-equiv='refresh' content='60;url=/'>"
+           "<p>Đang kiểm tra bản mới trên GitHub...<br>Nếu có bản mới, mạch tự cập nhật và khởi động lại "
+           "(khoảng 1 phút).<br>Trang tự quay về sau 60 giây.</p>");
+}
+
+// Tự cập nhật lúc 9:00; nếu có giờ báo quanh 9:00 hoặc đang kêu thì dời 9:30
+void autoUpdateTick() {
+  static int lastMin = -1, doneDay = -1;
+  static bool postponed = false;
+  struct tm t;
+  if (!getLocalTime(&t, 0) || t.tm_min == lastMin) return;
+  lastMin = t.tm_min;
+  int nowM = t.tm_hour * 60 + t.tm_min;
+  if (nowM == 540 && doneDay != t.tm_yday) {
+    if (ringing || alarmNear(t.tm_wday, 540)) postponed = true;
+    else { doneDay = t.tm_yday; otaCheckPending = true; }
+  }
+  if (nowM == 570 && postponed && doneDay != t.tm_yday) {
+    postponed = false;
+    doneDay = t.tm_yday;
+    if (!ringing && !alarmNear(t.tm_wday, 570)) otaCheckPending = true;
+  }
+}
+
+// ====== TẢI FILE LÊN ======
+bool otaAllowed = false;
+
+void handleOtaUpload() {
+  HTTPUpload& up = server.upload();
+  if (up.status == UPLOAD_FILE_START) {
+    otaAllowed = currentRole() == 2 && !adminMustChange;
+    if (!otaAllowed) return;
+    if (ringing) turnOff(3);
+    otaBusy = true;
+    Update.begin(UPDATE_SIZE_UNKNOWN);
+  } else if (!otaAllowed) {
+    return;
+  } else if (up.status == UPLOAD_FILE_WRITE) {
+    Update.write(up.buf, up.currentSize);
+  } else if (up.status == UPLOAD_FILE_END) {
+    Update.end(true);
+  } else if (up.status == UPLOAD_FILE_ABORTED) {
+    Update.abort();
+    otaBusy = false;
+  }
+}
+
+void handleOtaDone() {
+  bool ok = otaAllowed && !Update.hasError() && Update.isFinished();
+  otaBusy = false;
+  sendPage(String("<p>") + (ok ? "Cập nhật xong. Mạch đang khởi động lại, chờ 30 giây rồi mở lại trang."
+                               : "Lỗi cập nhật: kiểm tra đúng file .bin chưa.") +
+           "</p><p><a href='/'>Về trang chính</a></p>");
+  if (ok) { delay(1500); ESP.restart(); }
+}
+
+int uploadRole = 0;
 
 void handleUploadTo(const char* path) {
   HTTPUpload& up = server.upload();
   if (up.status == UPLOAD_FILE_START) {
-    uploadAllowed = authOK();
-    if (!uploadAllowed) return;
-  }
-  if (!uploadAllowed) return;
-  if (up.status == UPLOAD_FILE_START) {
-    if (ringing) turnOff();
+    uploadRole = currentRole();
+    if (uploadRole == 2 && adminMustChange) uploadRole = 0;
+    if (!uploadRole) return;
+    if (ringing) turnOff(uploadRole == 2 ? 3 : 2);
     upFile = FFat.open(path, FILE_WRITE);
-    Serial.printf("Dang tai %s\n", path);
-  } else if (up.status == UPLOAD_FILE_WRITE) {
+  }
+  if (!uploadRole) return;
+  if (up.status == UPLOAD_FILE_WRITE) {
     if (upFile) upFile.write(up.buf, up.currentSize);
   } else if (up.status == UPLOAD_FILE_END || up.status == UPLOAD_FILE_ABORTED) {
     if (upFile) upFile.close();
-    Serial.printf("Xong, %u byte\n", up.totalSize);
+    if (up.status == UPLOAD_FILE_END && uploadRole == 1)
+      notify(String("Con vừa đổi ") + (strcmp(path, FILE_NHAC) == 0 ? "nhạc báo thức" : "giọng nhắc") + ".");
   }
 }
 
 // ====== WIFI RIÊNG CỦA MẠCH ======
 void startAP() {
-  WiFi.mode(wifiSsid.length() ? WIFI_AP_STA : WIFI_AP);  // vẫn thử lại WiFi nhà nếu đã cài
-  WiFi.softAP(AP_NAME, AP_PASS);
+  WiFi.mode(wifiSsid.length() ? WIFI_AP_STA : WIFI_AP);
+  WiFi.softAP(AP_NAME, apPass.c_str());
   dns.start(53, "*", WiFi.softAPIP());
   apMode = true;
   Serial.println("Phat WiFi rieng: " + String(AP_NAME) + "  -> mo http://192.168.4.1");
+}
+
+// ====== THEO DÕI SỰ CỐ ======
+void watchTick() {
+  static bool noTimeSent = false;
+  if (!noTimeSent && millis() > 300000UL && !timeOK()) {
+    noTimeSent = true;
+    notify("Báo thức chưa lấy được giờ sau 5 phút khởi động — chuông sẽ không kêu. "
+           "Mở trang web bấm \"Lấy giờ từ điện thoại\".");
+  }
+  if (timeOK()) noTimeSent = true;
+
+  static bool wasConnected = true;
+  static uint32_t lostMs = 0;
+  static time_t lostEpoch = 0;
+  bool conn = WiFi.status() == WL_CONNECTED;
+  if (!wifiSsid.length()) return;
+  if (wasConnected && !conn) { lostMs = millis(); lostEpoch = time(nullptr); }
+  if (!wasConnected && conn && lostMs && millis() - lostMs > 60000UL) {
+    uint32_t mins = (millis() - lostMs) / 60000;
+    notify("Báo thức mất WiFi từ " + (timeOK() ? epochHM(lostEpoch) : String("?")) + " đến " + nowHM() +
+           " (" + String(mins) + " phút), giờ đã bình thường.");
+  }
+  wasConnected = conn;
+}
+
+void bootNotify() {
+  prefs.begin("baothuc", false);
+  int prevFw = prefs.getInt("fw", 0);
+  prefs.putInt("fw", FW_VERSION);
+  prefs.end();
+  esp_reset_reason_t r = esp_reset_reason();
+  if (prevFw != FW_VERSION && r == ESP_RST_SW) notify("Báo thức đã cập nhật lên v" + String(FW_VERSION) + ".");
+  else if (r == ESP_RST_POWERON) notify("Báo thức vừa có điện lại (trước đó bị rút phích, adapter lỗi hoặc mất điện).");
+  else if (r == ESP_RST_SW) notify("Báo thức vừa khởi động lại (sau khi đổi cài đặt hoặc cập nhật).");
+  else notify("Báo thức vừa tự khởi động lại do lỗi (mã " + String((int)r) + ").");
 }
 
 // ====== KHỞI ĐỘNG ======
 void setup() {
   Serial.begin(115200);
   pinMode(PIN_WALL, INPUT_PULLUP);
+  pinMode(PIN_BOOT, INPUT_PULLUP);
   pinMode(PIN_LED, OUTPUT);
-  loadSettings();
+  digitalWrite(PIN_LED, LOW);
 
-  // Giữ nút trên hộp lúc khởi động 3 giây -> mật khẩu trang web về mặc định
-  uint32_t t0 = millis();
-  while (digitalRead(PIN_WALL) == LOW && millis() - t0 < 3000) delay(10);
-  if (millis() - t0 >= 3000) {
-    webPass = WEB_PASS_MACDINH;
-    prefs.begin("baothuc", false);
-    prefs.putString("wpass", webPass);
-    prefs.end();
-    Serial.println("Da dat lai mat khau trang web ve 12345678");
-  }
+  cfgMutex = xSemaphoreCreateMutex();
+  noteQueue = xQueueCreate(10, sizeof(NoteMsg));
+  loadSettings();
 
   if (!FFat.begin(true)) Serial.println("Loi bo nho FFat: kiem tra Partition Scheme");
 
   audio.setPinout(I2S_BCLK, I2S_LRC, I2S_DOUT);
-  audio.setVolume(VOL_START);
+  audio.setVolume(21);
 
   WiFi.setSleep(false);
   if (wifiSsid.length()) {
     WiFi.mode(WIFI_STA);
     WiFi.begin(wifiSsid.c_str(), wifiPass.c_str());
-    Serial.print("Dang ket noi WiFi");
-    for (int i = 0; i < 40 && WiFi.status() != WL_CONNECTED; i++) { delay(500); Serial.print("."); }
-    Serial.println();
+    for (int i = 0; i < 40 && WiFi.status() != WL_CONNECTED; i++) delay(500);
   }
-  if (WiFi.status() == WL_CONNECTED) {
-    Serial.println("IP: " + WiFi.localIP().toString());
-  } else {
-    startAP();
-  }
+  if (WiFi.status() == WL_CONNECTED) Serial.println("IP: " + WiFi.localIP().toString());
+  else startAP();
 
   configTzTime("ICT-7", "pool.ntp.org", "time.google.com");
   MDNS.begin("baothuc");
 
-  // Mọi trang đều phải đăng nhập (trừ khi đang phát WiFi riêng BaoThuc)
-  server.on("/",        []() { if (needAuth()) return; handleRoot(); });
-  server.on("/save",    HTTP_POST, []() { if (needAuth()) return; handleSave(); });
-  server.on("/test",    HTTP_POST, []() { if (needAuth()) return; startRing(); redirectHome(); });
-  server.on("/off",     HTTP_POST, []() { if (needAuth()) return; turnOff(); redirectHome(); });
-  server.on("/speak",   HTTP_POST, []() { if (needAuth()) return; handleSpeak(); });
-  server.on("/settime", HTTP_POST, []() { if (needAuth()) return; handleSetTime(); });
-  server.on("/wifi",    HTTP_POST, []() { if (needAuth()) return; handleWifi(); });
-  server.on("/webpass", HTTP_POST, []() { if (needAuth()) return; handleWebPass(); });
-  server.on("/checkupdate", HTTP_POST, []() { if (needAuth()) return; handleCheckUpdate(); });
-  server.on("/update",  HTTP_POST, []() { if (needAuth()) return; handleOtaDone(); }, handleOtaUpload);
-  server.on("/up1",     HTTP_POST, []() { if (needAuth()) return; redirectHome(); },
-            []() { handleUploadTo(FILE_NHAC); });
-  server.on("/up2",     HTTP_POST, []() { if (needAuth()) return; redirectHome(); },
-            []() { handleUploadTo(FILE_GIONG); });
-  server.onNotFound(redirectHome);   // điện thoại tự mở trang cài đặt khi nối WiFi BaoThuc
+  xTaskCreatePinnedToCore(netTask, "net", 12288, nullptr, 1, nullptr, 0);
+  bootNotify();
+
+  const char* hdrs[] = {"Cookie"};
+  server.collectHeaders(hdrs, 1);
+
+  server.on("/",          HTTP_GET,  handleRoot);
+  server.on("/login",     HTTP_POST, handleLogin);
+  server.on("/logout",    HTTP_GET,  handleLogout);
+  server.on("/firstpass", HTTP_POST, handleFirstPass);
+
+  // Con và ba
+  server.on("/save",    HTTP_POST, []() { if (requireRole(1)) handleSave(currentRole()); });
+  server.on("/test",    HTTP_POST, []() { if (requireRole(1)) { if (!ringing) { ringAlarmHM = 0; startRing(true); } redirectHome(); } });
+  server.on("/off",     HTTP_POST, []() { if (requireRole(1)) { turnOff(currentRole() == 2 ? 3 : 2); redirectHome(); } });
+  server.on("/settime", HTTP_POST, []() { if (requireRole(1)) handleSetTime(); });
+  server.on("/up1", HTTP_POST, []() { if (requireRole(1)) redirectHome(); }, []() { handleUploadTo(FILE_NHAC); });
+  server.on("/up2", HTTP_POST, []() { if (requireRole(1)) redirectHome(); }, []() { handleUploadTo(FILE_GIONG); });
+
+  // Chỉ ba (và đã đổi mật khẩu lần đầu)
+  auto admin = []() { if (!requireRole(2)) return false; if (adminMustChange) { redirectHome(); return false; } return true; };
+  server.on("/alloff",      HTTP_POST, [admin]() { if (admin()) handleAllOff(); });
+  server.on("/speak",       HTTP_POST, [admin]() { if (admin()) handleSpeak(); });
+  server.on("/logclear",    HTTP_POST, [admin]() { if (admin()) { logCount = 0; saveLogs(); redirectHome(); } });
+  server.on("/notify",      HTTP_POST, [admin]() { if (admin()) handleNotifySave(); });
+  server.on("/notifytest",  HTTP_POST, [admin]() { if (admin()) { notify("Tin thử từ báo thức lúc " + nowHM() + ". Nhận được là cài đặt đúng."); pageAdmin("Đã gửi tin thử, xem điện thoại."); } });
+  server.on("/acct",        HTTP_POST, [admin]() { if (admin()) handleAcct(); });
+  server.on("/wifi",        HTTP_POST, [admin]() { if (admin()) handleWifi(); });
+  server.on("/appass",      HTTP_POST, [admin]() { if (admin()) handleApPass(); });
+  server.on("/checkupdate", HTTP_POST, [admin]() { if (admin()) handleCheckUpdate(); });
+  server.on("/update",      HTTP_POST, [admin]() { if (admin()) handleOtaDone(); }, handleOtaUpload);
+  server.onNotFound(redirectHome);
   server.begin();
 }
 
@@ -716,28 +1026,25 @@ void loop() {
   audio.loop();
   server.handleClient();
   handleButton();
+  handleBootButton();
   checkAlarm();
   updateRinging();
+  autoUpdateTick();
+  watchTick();
 
   if (apMode) dns.processNextRequest();
-
-  // Cập nhật từ GitHub: chỉ khi bấm nút "Kiểm tra cập nhật ngay" trên web
   if (otaCheckPending) { otaCheckPending = false; checkOnlineUpdate(); }
 
-  // đã cài WiFi nhà nhưng đang mất kết nối: thử lại mỗi 60s
   static uint32_t lastTry = 0;
   if (wifiSsid.length() && WiFi.status() != WL_CONNECTED && millis() - lastTry > 60000) {
     lastTry = millis();
     WiFi.begin(wifiSsid.c_str(), wifiPass.c_str());
   }
-  // vào lại được WiFi nhà thì tắt WiFi riêng
   if (apMode && wifiSsid.length() && WiFi.status() == WL_CONNECTED) {
     dns.stop();
     WiFi.softAPdisconnect(true);
     WiFi.mode(WIFI_STA);
     apMode = false;
-    Serial.println("Da vao WiFi nha, IP: " + WiFi.localIP().toString());
   }
-  struct tm t;
-  if (!ringing) digitalWrite(PIN_LED, getLocalTime(&t, 0) ? LOW : (millis() / 1000) % 2);
+  if (!ringing) digitalWrite(PIN_LED, timeOK() ? LOW : (millis() / 1000) % 2);
 }
